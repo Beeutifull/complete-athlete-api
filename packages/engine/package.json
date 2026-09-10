@@ -1,0 +1,25 @@
+{
+  "name": "@complete-athlete/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Training engine: pure functions implementing the progression, calibration and readiness rules",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "sideEffects": false,
+  "dependencies": {
+    "@complete-athlete/domain": "workspace:*"
+  }
+}

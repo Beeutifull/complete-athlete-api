@@ -1,0 +1,22 @@
+{
+  "name": "@complete-athlete/domain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Domain types and zod schemas shared by the API and the mobile app",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "sideEffects": false
+}
