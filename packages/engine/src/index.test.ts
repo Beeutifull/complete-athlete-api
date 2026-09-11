@@ -16,3 +16,8 @@ describe('roundToIncrement', () => {
     expect(() => roundToIncrement(10, 0)).toThrow(RangeError);
   });
 });
+
+// COM-26 demo: deliberately wrong expectation to show CI turning red. Reverted in the next commit.
+it('DEMO: rounds 68.5 to 70 (wrong on purpose)', () => {
+  expect(roundToIncrement(68.5)).toBe(70);
+});
