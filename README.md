@@ -1,5 +1,7 @@
 # Complete Athlete — API
 
+[![ci](https://github.com/Beeutifull/complete-athlete-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Beeutifull/complete-athlete-api/actions/workflows/ci.yml)
+
 Backend for **Complete Athlete**, a hybrid-athlete training app: strength, hypertrophy, calisthenics, Zone 2 conditioning, mobility and athleticism programmed as one plan. The app is not a gym log; it knows *why* an exercise is there, *where* the athlete is in the block, and *what comes next*.
 
 This repository holds the HTTP API, the shared domain types, and the **training engine**: the rules that turn a plan template plus an athlete's assessment into today's session, and turn logged sets into the next prescription.
