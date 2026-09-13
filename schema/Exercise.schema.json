@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://complete-athlete.dev/schema/Exercise.schema.json",
+  "title": "Exercise",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nameSr": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pattern": {
+      "type": "string",
+      "enum": [
+        "SQUAT",
+        "HINGE",
+        "HORIZONTAL_PUSH",
+        "VERTICAL_PUSH",
+        "HORIZONTAL_PULL",
+        "VERTICAL_PULL",
+        "LUNGE",
+        "CARRY",
+        "ROTATION",
+        "ANTI_ROTATION",
+        "CORE",
+        "LOCOMOTION",
+        "SPRINT",
+        "JUMP",
+        "HANG"
+      ]
+    },
+    "primaryMuscles": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "quads",
+          "hamstrings",
+          "glutes",
+          "adductors",
+          "calves",
+          "lats",
+          "upper_back",
+          "rear_delts",
+          "side_delts",
+          "front_delts",
+          "chest_upper",
+          "chest",
+          "triceps",
+          "biceps",
+          "forearms",
+          "core",
+          "obliques",
+          "erectors",
+          "hip_flexors"
+        ]
+      }
+    },
+    "secondaryMuscles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "quads",
+          "hamstrings",
+          "glutes",
+          "adductors",
+          "calves",
+          "lats",
+          "upper_back",
+          "rear_delts",
+          "side_delts",
+          "front_delts",
+          "chest_upper",
+          "chest",
+          "triceps",
+          "biceps",
+          "forearms",
+          "core",
+          "obliques",
+          "erectors",
+          "hip_flexors"
+        ]
+      }
+    },
+    "qualities": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "MAX_STRENGTH",
+          "HYPERTROPHY",
+          "RELATIVE_STRENGTH",
+          "MOBILITY",
+          "POWER",
+          "AEROBIC",
+          "ANAEROBIC",
+          "SKILL",
+          "TISSUE_TOLERANCE"
+        ]
+      }
+    },
+    "equipment": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "barbell",
+          "rack",
+          "bench",
+          "dumbbell",
+          "cable",
+          "machine",
+          "pull_up_bar",
+          "dip_station",
+          "band",
+          "kettlebell",
+          "box",
+          "bike",
+          "treadmill",
+          "elliptical",
+          "rower",
+          "bodyweight",
+          "landmine",
+          "trap_bar",
+          "sled",
+          "medicine_ball",
+          "rings"
+        ]
+      }
+    },
+    "unilateral": {
+      "type": "boolean"
+    },
+    "bodyweight": {
+      "type": "boolean"
+    },
+    "skill": {
+      "type": "boolean"
+    },
+    "drill": {
+      "default": false,
+      "type": "boolean"
+    },
+    "isolation": {
+      "default": false,
+      "type": "boolean"
+    },
+    "available": {
+      "default": true,
+      "type": "boolean"
+    },
+    "defaultReps": {
+      "type": "string",
+      "pattern": "^(\\d+(-\\d+)?|\\d+s|\\d+m|\\d+min)$"
+    },
+    "progressionType": {
+      "type": "string",
+      "enum": [
+        "rpe_based",
+        "double_progression",
+        "duration_progression",
+        "aerobic_zone2",
+        "skill_level",
+        "vo2_interval",
+        "none"
+      ]
+    },
+    "stepMode": {
+      "type": "string",
+      "enum": [
+        "kg",
+        "pin",
+        "pair",
+        "none"
+      ]
+    },
+    "stepKg": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "regressions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      }
+    },
+    "progressions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      }
+    },
+    "aclClassification": {
+      "type": "string",
+      "enum": [
+        "SAFE",
+        "CONDITIONAL",
+        "GATED"
+      ]
+    },
+    "aclNote": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cues": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "mistakes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "why": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "nameSr",
+    "pattern",
+    "primaryMuscles",
+    "secondaryMuscles",
+    "qualities",
+    "equipment",
+    "unilateral",
+    "bodyweight",
+    "skill",
+    "defaultReps",
+    "progressionType",
+    "stepMode",
+    "regressions",
+    "progressions",
+    "aclClassification",
+    "cues",
+    "mistakes",
+    "why"
+  ]
+}

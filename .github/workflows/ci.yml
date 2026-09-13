@@ -39,6 +39,9 @@ jobs:
       - name: Test (Vitest)
         run: pnpm test
 
+      - name: JSON Schema is up to date (regenerate and diff)
+        run: pnpm schema:check
+
       # Added by later tickets:
       # - pnpm seed:validate   (COM-44)
       # - docker build         (COM-28)

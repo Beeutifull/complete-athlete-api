@@ -1,0 +1,225 @@
+import { describe, expect, it } from 'vitest';
+import { Exercise, indexExercises } from './exercise.js';
+import type { ProgramTemplateInput } from './program.js';
+import { ProgramTemplate } from './program.js';
+import { validateProgramTemplate } from './validate.js';
+
+const ex = (id: string, extra: Partial<Record<string, unknown>> = {}) =>
+  Exercise.parse({
+    id,
+    name: id,
+    nameSr: id,
+    pattern: 'SQUAT',
+    primaryMuscles: ['quads'],
+    secondaryMuscles: [],
+    qualities: ['MAX_STRENGTH'],
+    equipment: ['barbell'],
+    unilateral: false,
+    bodyweight: false,
+    skill: false,
+    defaultReps: '6',
+    progressionType: 'rpe_based',
+    stepMode: 'kg',
+    stepKg: 5,
+    regressions: [],
+    progressions: [],
+    aclClassification: 'SAFE',
+    cues: [],
+    mistakes: [],
+    why: 'x',
+    ...extra,
+  });
+
+const index = indexExercises([
+  ex('back_squat'),
+  ex('front_squat'),
+  ex('bench_press', { pattern: 'HORIZONTAL_PUSH', primaryMuscles: ['chest'] }),
+  ex('box_jump', { pattern: 'JUMP', aclClassification: 'GATED', aclNote: 'gate' }),
+  ex('sled_push', {
+    pattern: 'LOCOMOTION',
+    available: false,
+    aclClassification: 'GATED',
+    aclNote: 'gate',
+  }),
+]);
+
+function template(overrides: (t: ProgramTemplateInput) => void): ProgramTemplateInput {
+  const t: ProgramTemplateInput = {
+    meta: { id: 'p', name: 'P', version: '1.0.0', formatVersion: '0.1.0', author: 'a' },
+    requirements: {
+      targetStatuses: ['RETURNING_AFTER_BREAK'],
+      minDaysPerWeek: 3,
+      sessionMinutes: { min: 40, typical: 60, max: 80 },
+    },
+    parameters: { e1rm: { required: ['back_squat'] } },
+    scheduling: { order: ['A'], defaultDayMapping: { A: 'MON' } },
+    assessment: { protocolRef: 'doc05', reassessEveryWeeks: [8, 12] },
+    blocks: [
+      {
+        meta: { id: 'block_1', name: 'B1', weeks: 2 },
+        weeks: [{ index: 1, phase: 'CALIBRATION', loadFactor: 0.9, rpeCap: 5 }],
+        sessions: [
+          {
+            meta: { id: 'A', name: 'A', primaryType: 'STRENGTH', targetMinutes: 60 },
+            sections: [
+              {
+                type: 'MAIN_STRENGTH',
+                slots: [
+                  {
+                    exerciseId: 'back_squat',
+                    prescription: { sets: 3, reps: 6, rpe: [6, 7], why: 'snaga' },
+                    progression: { type: 'rpe_based', targetRpe: [6, 7], stepKg: 5 },
+                    alternatives: [{ exerciseId: 'front_squat', grade: 'full' }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  overrides(t);
+  return t;
+}
+
+const validate = (t: ProgramTemplateInput) =>
+  validateProgramTemplate(ProgramTemplate.parse(t), index);
+/** Fixture accessors: fail loudly if the fixture shape changes instead of asserting non-null. */
+function firstSlot(t: ProgramTemplateInput) {
+  const s = t.blocks[0]?.sessions?.[0]?.sections[0]?.slots?.[0];
+  if (!s) throw new Error('fixture: first slot missing');
+  return s;
+}
+function firstWeek(t: ProgramTemplateInput) {
+  const w = t.blocks[0]?.weeks?.[0];
+  if (!w) throw new Error('fixture: first week override missing');
+  return w;
+}
+const slot = firstSlot;
+
+describe('validateProgramTemplate (document 15 §4)', () => {
+  it('returns no errors for a valid template', () => {
+    expect(validate(template(() => {}))).toEqual([]);
+  });
+
+  it('1: reports an unknown exerciseId with its path', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).exerciseId = 'hack_sqaut';
+      }),
+    );
+    expect(errors).toEqual([
+      {
+        path: 'blocks[0].sessions[0].sections[0].slots[0].exerciseId',
+        message: "unknown exercise 'hack_sqaut'",
+      },
+    ]);
+  });
+
+  it('1: reports an exercise that is not available in the target gym', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).exerciseId = 'sled_push';
+      }),
+    );
+    expect(errors.map((e) => e.message)).toContain("exercise 'sled_push' is not available");
+  });
+
+  it('2: rpe_based requires a fixed rep count, not a range', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).prescription.reps = [6, 8];
+      }),
+    );
+    expect(errors[0]?.path).toBe('blocks[0].sessions[0].sections[0].slots[0].progression');
+    expect(errors[0]?.message).toMatch(/rpe_based requires a fixed reps/);
+  });
+
+  it('2: duration_progression requires seconds or meters', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).progression = {
+          type: 'duration_progression',
+          targetSeconds: 30,
+          stepSeconds: 5,
+          sets: 3,
+        };
+      }),
+    );
+    expect(errors[0]?.message).toMatch(/duration_progression requires seconds or meters/);
+  });
+
+  it('4: an alternative must share the pattern unless graded fallback', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).alternatives = [{ exerciseId: 'bench_press', grade: 'full' }];
+      }),
+    );
+    expect(errors[0]?.path).toBe('blocks[0].sessions[0].sections[0].slots[0].alternatives[0]');
+    const ok = validate(
+      template((t) => {
+        slot(t).alternatives = [{ exerciseId: 'bench_press', grade: 'fallback' }];
+      }),
+    );
+    expect(ok).toEqual([]);
+  });
+
+  it('5: a returning/beginner template must protect week 1 (loadFactor <= 0.90, rpeCap <= 5)', () => {
+    const errors = validate(
+      template((t) => {
+        firstWeek(t).loadFactor = 0.95;
+      }),
+    );
+    expect(errors[0]?.path).toBe('blocks[0].weeks[0]');
+  });
+
+  it('6: GATED exercises may not sit directly in a session', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).exerciseId = 'box_jump';
+      }),
+    );
+    expect(errors.map((e) => e.message)).toContain(
+      "GATED exercise 'box_jump' must be unlocked by a gate, not placed in a session",
+    );
+  });
+
+  it('7: scheduling.order must contain each session id exactly once', () => {
+    const errors = validate(
+      template((t) => {
+        t.scheduling.order = ['A', 'X'];
+      }),
+    );
+    expect(errors.map((e) => e.path)).toContain('scheduling.order');
+  });
+
+  it('9: rejects a template whose formatVersion major differs from the supported one', () => {
+    const errors = validate(
+      template((t) => {
+        t.meta.formatVersion = '1.0.0';
+      }),
+    );
+    expect(errors.map((e) => e.path)).toContain('meta.formatVersion');
+  });
+
+  it('9: accepts a newer minor of the same format major', () => {
+    expect(
+      validate(
+        template((t) => {
+          t.meta.formatVersion = '0.7.0';
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('collects several errors instead of stopping at the first', () => {
+    const errors = validate(
+      template((t) => {
+        slot(t).exerciseId = 'nope';
+        t.scheduling.order = ['B'];
+      }),
+    );
+    expect(errors.length).toBeGreaterThanOrEqual(2);
+  });
+});

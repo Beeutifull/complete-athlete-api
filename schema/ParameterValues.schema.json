@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://complete-athlete.dev/schema/ParameterValues.schema.json",
+  "title": "ParameterValues",
+  "type": "object",
+  "properties": {
+    "e1rm": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "zone2": {
+      "type": "object",
+      "properties": {
+        "hrFloor": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hrCeiling": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hrMax": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "restingHr": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hrSource": {
+          "type": "string",
+          "enum": [
+            "wearable",
+            "chest_strap",
+            "manual",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "hrFloor",
+        "hrCeiling",
+        "hrMax",
+        "hrSource"
+      ]
+    },
+    "flags": {
+      "default": {
+        "mobility": [],
+        "restrictions": [],
+        "clinicianClearance": []
+      },
+      "type": "object",
+      "properties": {
+        "mobility": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "restrictions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clinicianClearance": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "skillLevels": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "trainingStatus": {
+      "type": "string",
+      "enum": [
+        "BEGINNER",
+        "RETURNING_AFTER_BREAK",
+        "CONSISTENT",
+        "ADVANCED",
+        "REHAB_TRANSITION"
+      ]
+    },
+    "retrainingWeeks": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 12
+    },
+    "oldWorkingLoads": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "kg": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "reps": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "kg",
+          "reps"
+        ]
+      }
+    }
+  },
+  "required": [
+    "e1rm",
+    "trainingStatus"
+  ]
+}
