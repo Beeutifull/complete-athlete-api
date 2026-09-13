@@ -1,9 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { Exercise } from '@complete-athlete/domain';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { buildInfo } from './build-info.js';
+import { DEV_JWT_SECRET } from './config.js';
 import type { Db } from './db/client.js';
+import { drizzleAthleteRepo } from './modules/athletes/repo.js';
+import { athleteRoutes } from './modules/athletes/routes.js';
+import { athleteService } from './modules/athletes/service.js';
+import { drizzleAuthRepo } from './modules/auth/repo.js';
+import { authRoutes } from './modules/auth/routes.js';
+import { authService } from './modules/auth/service.js';
+import { type TokenConfig, tokenService } from './modules/auth/tokens.js';
 import {
   drizzleExerciseRepo,
   type ExerciseRepo,
@@ -12,6 +21,7 @@ import {
 import { exerciseRoutes } from './modules/exercises/routes.js';
 import { exerciseService } from './modules/exercises/service.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { registerAuthGuard } from './plugins/auth-guard.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { registerOpenApi } from './plugins/openapi.js';
 
@@ -25,11 +35,18 @@ export interface AppOptions {
   exercises?: readonly Exercise[];
   /** Skip /docs (saves ~100 ms in unit tests). */
   openapi?: boolean;
+  /** Token settings; tests and dev fall back to a fixed secret, production must pass its own. */
+  auth?: Partial<TokenConfig>;
+  /** Trust X-Forwarded-* from the reverse proxy (Coolify/Traefik) for client IPs. */
+  trustProxy?: boolean;
+  /** Global rate limit per IP per minute; auth routes override with tighter limits. */
+  rateLimitMax?: number;
 }
 
 /**
  * Builds the application without listening (COM-32): compilers, request ids, error handler,
- * OpenAPI, then every module in the same way. Tests call `app.inject`, index.ts calls `listen`.
+ * rate limit, auth guard, OpenAPI, then every module in the same way. Tests call `app.inject`,
+ * index.ts calls `listen`.
  */
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -53,6 +70,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         : randomUUID();
     },
     requestIdHeader: false,
+    trustProxy: options.trustProxy ?? false,
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -61,6 +79,26 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     reply.header('x-request-id', request.id);
   });
   registerErrorHandler(app);
+
+  await app.register(rateLimit, {
+    global: true,
+    max: options.rateLimitMax ?? 300,
+    timeWindow: '1 minute',
+    errorResponseBuilder: (request, context) => ({
+      statusCode: 429,
+      code: 'RATE_LIMITED',
+      message: `too many requests, retry in ${Math.ceil(context.ttl / 1000)} s`,
+      requestId: request.id,
+    }),
+  });
+
+  const tokens = tokenService({
+    secret: options.auth?.secret ?? DEV_JWT_SECRET,
+    issuer: options.auth?.issuer ?? 'complete-athlete-api',
+    accessTtlSec: options.auth?.accessTtlSec ?? 900,
+    refreshTtlDays: options.auth?.refreshTtlDays ?? 30,
+  });
+  registerAuthGuard(app, tokens);
 
   const info = buildInfo(options.env ?? process.env);
   if (options.openapi ?? true) await registerOpenApi(app, info);
@@ -76,6 +114,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       ...(options.db ? { db: options.db } : {}),
     });
     await exerciseRoutes(instance, exerciseService(exerciseRepo));
+    if (options.db) {
+      await authRoutes(instance, authService(drizzleAuthRepo(options.db), tokens));
+      await athleteRoutes(instance, athleteService(drizzleAthleteRepo(options.db)));
+    }
   });
 
   return app;

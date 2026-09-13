@@ -5,6 +5,8 @@ import { readSeedDir } from '@complete-athlete/seed/fs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../app.js';
+import { DEV_JWT_SECRET } from '../../config.js';
+import { tokenService } from '../auth/tokens.js';
 
 const seed = checkSeed(
   readSeedDir(join(import.meta.dirname, '..', '..', '..', '..', '..', 'seed')),
@@ -12,14 +14,28 @@ const seed = checkSeed(
 if (!seed) throw new Error('seed invalid');
 
 let app: FastifyInstance;
+let auth: { authorization: string };
 beforeAll(async () => {
   app = await buildApp({ logger: false, exercises: seed.exercises, openapi: false });
+  const token = await tokenService({
+    secret: DEV_JWT_SECRET,
+    issuer: 'complete-athlete-api',
+    accessTtlSec: 60,
+    refreshTtlDays: 1,
+  }).signAccess('test-user');
+  auth = { authorization: `Bearer ${token}` };
 });
 afterAll(() => app.close());
 
 describe('GET /exercises', () => {
-  it('lists every exercise as a summary, ordered by pattern then id', async () => {
+  it('is protected: no token → 401 in the common shape', async () => {
     const res = await app.inject({ method: 'GET', url: '/exercises' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ statusCode: 401, code: 'UNAUTHORIZED' });
+  });
+
+  it('lists every exercise as a summary, ordered by pattern then id', async () => {
+    const res = await app.inject({ method: 'GET', url: '/exercises', headers: auth });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { id: string; pattern: string; cues?: unknown }[];
     expect(body).toHaveLength(seed.exercises.length);
@@ -32,6 +48,7 @@ describe('GET /exercises', () => {
     const res = await app.inject({
       method: 'GET',
       url: '/exercises?pattern=SQUAT&drill=false&available=true',
+      headers: auth,
     });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { id: string; pattern: string; drill: boolean }[];
@@ -42,7 +59,7 @@ describe('GET /exercises', () => {
   });
 
   it('rejects an unknown pattern with 400 and the field path', async () => {
-    const res = await app.inject({ method: 'GET', url: '/exercises?pattern=NOPE' });
+    const res = await app.inject({ method: 'GET', url: '/exercises?pattern=NOPE', headers: auth });
     expect(res.statusCode).toBe(400);
     const body = res.json();
     expect(body.code).toBe('VALIDATION');
@@ -51,7 +68,7 @@ describe('GET /exercises', () => {
   });
 
   it('rejects a non-boolean drill value', async () => {
-    const res = await app.inject({ method: 'GET', url: '/exercises?drill=maybe' });
+    const res = await app.inject({ method: 'GET', url: '/exercises?drill=maybe', headers: auth });
     expect(res.statusCode).toBe(400);
     expect(res.json().issues[0].path).toBe('querystring.drill');
   });
@@ -59,7 +76,7 @@ describe('GET /exercises', () => {
 
 describe('GET /exercises/:id', () => {
   it('returns the full document, valid against the domain schema', async () => {
-    const res = await app.inject({ method: 'GET', url: '/exercises/back_squat' });
+    const res = await app.inject({ method: 'GET', url: '/exercises/back_squat', headers: auth });
     expect(res.statusCode).toBe(200);
     const parsed = Exercise.safeParse(res.json());
     expect(parsed.success).toBe(true);
@@ -68,7 +85,7 @@ describe('GET /exercises/:id', () => {
   });
 
   it('404 in the common shape for an unknown id', async () => {
-    const res = await app.inject({ method: 'GET', url: '/exercises/back_sqaut' });
+    const res = await app.inject({ method: 'GET', url: '/exercises/back_sqaut', headers: auth });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({
       statusCode: 404,
@@ -78,7 +95,7 @@ describe('GET /exercises/:id', () => {
   });
 
   it('400 for an id that is not snake_case', async () => {
-    const res = await app.inject({ method: 'GET', url: '/exercises/Back-Squat' });
+    const res = await app.inject({ method: 'GET', url: '/exercises/Back-Squat', headers: auth });
     expect(res.statusCode).toBe(400);
     expect(res.json().issues[0].path).toBe('params.id');
   });

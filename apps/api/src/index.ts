@@ -5,7 +5,7 @@
  */
 
 import { buildApp } from './app.js';
-import { loadConfig } from './config.js';
+import { DEV_JWT_SECRET, loadConfig } from './config.js';
 import { createDb, type DbHandle } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 
@@ -28,7 +28,15 @@ if (config.DATABASE_URL) {
 const app = await buildApp({
   logger: { level: config.LOG_LEVEL },
   ...(handle ? { db: handle.db } : {}),
+  auth: {
+    secret: config.JWT_SECRET ?? DEV_JWT_SECRET,
+    issuer: config.JWT_ISSUER,
+    accessTtlSec: config.ACCESS_TOKEN_TTL_SEC,
+    refreshTtlDays: config.REFRESH_TOKEN_TTL_DAYS,
+  },
+  trustProxy: config.TRUST_PROXY,
 });
+if (!config.JWT_SECRET) app.log.warn('JWT_SECRET not set: using the development secret');
 if (!handle) app.log.warn('DATABASE_URL not set: running without a database');
 
 const shutdown = (signal: string) => {

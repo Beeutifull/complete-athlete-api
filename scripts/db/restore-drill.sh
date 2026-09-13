@@ -70,6 +70,7 @@ if [ -n "${API_IMAGE:-}" ]; then
   [ -n "$NETWORK" ] || { echo "API_IMAGE needs NETWORK so the API can reach $RESTORED"; exit 1; }
   echo "    starting API against the restored copy"
   docker run -d --name "restore-drill-api-$$" --network "$NETWORK" -e NODE_ENV=production \
+    -e JWT_SECRET="restore-drill-only-secret-0123456789abcdef0123456789" \
     -e DATABASE_URL="postgres://postgres:restore@$RESTORED:5432/restored" "$API_IMAGE" >/dev/null
   i=0
   until docker exec "restore-drill-api-$$" node -e "fetch('http://127.0.0.1:3000/health').then(r=>r.json()).then(j=>process.exit(j.database==='ok'?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; do

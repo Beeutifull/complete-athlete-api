@@ -19,8 +19,17 @@ export async function registerOpenApi(app: FastifyInstance, info: BuildInfo): Pr
       },
       tags: [
         { name: 'health', description: 'Liveness and build information' },
+        { name: 'auth', description: 'Accounts, tokens, sign-in methods' },
+        { name: 'athletes', description: 'Athletes owned by the signed-in user' },
         { name: 'exercises', description: 'Exercise library (document 10), read-only' },
       ],
+      components: {
+        securitySchemes: {
+          bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        },
+      },
+      // every route needs a token unless it says `security: []`
+      security: [{ bearerAuth: [] }],
     },
     transform: createJsonSchemaTransform({ skipList: ['/docs', '/docs/json', '/docs/yaml'] }),
     transformObject: jsonSchemaTransformObject,

@@ -31,7 +31,9 @@ export async function healthRoutes(app: FastifyInstance, deps: HealthDeps): Prom
   app.withTypeProvider<ZodTypeProvider>().get(
     '/health',
     {
+      config: { public: true },
       schema: {
+        security: [],
         tags: ['health'],
         summary: 'Liveness: build, format version, database and migration ledger',
         response: { 200: HealthResponse, 503: HealthResponse },

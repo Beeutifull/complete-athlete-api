@@ -47,11 +47,68 @@ export const users = pgTable(
   {
     id: uuidv7(),
     email: text().notNull(),
-    passwordHash: text().notNull(),
+    /** Null for accounts that only sign in through a provider (COM-33, Google/Apple later). */
+    passwordHash: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('users_email_lower_idx').on(sql`lower(${t.email})`)],
+);
+
+export const AUTH_PROVIDERS = ['password', 'google', 'apple'] as const;
+
+/**
+ * One row per way a user can sign in (COM-33). Password is just the first provider; Google and
+ * Apple add rows, never columns. Merging by email happens only when the provider verified it.
+ */
+export const authIdentities = pgTable(
+  'auth_identities',
+  {
+    id: uuidv7(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text().notNull(),
+    /** The subject at the provider (Google `sub`, Apple `sub`); for password: the user id. */
+    providerUserId: text().notNull(),
+    email: text(),
+    emailVerified: boolean().notNull().default(false),
+    createdAt: createdAt(),
+    lastLoginAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('auth_identities_provider_subject_idx').on(t.provider, t.providerUserId),
+    index('auth_identities_user_idx').on(t.userId),
+    check('auth_identities_provider_check', sql`${t.provider} in ('password', 'google', 'apple')`),
+  ],
+);
+
+/**
+ * Refresh tokens are opaque random secrets; only their sha256 is stored. Rotation: each use
+ * marks the row used and points to its replacement inside the same family. Presenting a
+ * used or revoked token means the family leaked → the whole family is revoked.
+ */
+export const refreshTokens = pgTable(
+  'refresh_tokens',
+  {
+    id: uuidv7(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text().notNull(),
+    familyId: uuid().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    usedAt: timestamp({ withTimezone: true }),
+    replacedBy: uuid(),
+    revokedAt: timestamp({ withTimezone: true }),
+    userAgent: text(),
+  },
+  (t) => [
+    uniqueIndex('refresh_tokens_hash_idx').on(t.tokenHash),
+    index('refresh_tokens_user_idx').on(t.userId),
+    index('refresh_tokens_family_idx').on(t.familyId),
+  ],
 );
 
 export const athletes = pgTable(
