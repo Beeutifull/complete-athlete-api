@@ -52,6 +52,7 @@ Coolify-ev Traefik prima 80/443 i rutira po hostu.
 curl -s https://api-staging.<domen>/health | jq
 # očekivano: {"status":"ok",...,"gitSha":"<sha komita u main>","database":"ok","migrations":{"applied":N,...}}
 git rev-parse origin/main   # mora da se poklapa sa gitSha
+open https://api-staging.<domen>/docs   # OpenAPI dokumentacija iz zod šema
 ```
 
 ## Lokalno isto što i server

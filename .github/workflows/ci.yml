@@ -68,6 +68,8 @@ jobs:
           cat health.json
           grep -q "\"gitSha\":\"${GITHUB_SHA}\"" health.json
           grep -q '"database":"ok"' health.json
+          curl -fsS http://127.0.0.1:3000/docs/json | grep -q '"/exercises/{id}"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3000/exercises?pattern=NOPE')" = "400"
           docker exec "$cid" node dist/cli/seed-load.js | tee seed.json
           grep -q '"programTemplates":{"inserted":1' seed.json
           docker rm -f "$cid"

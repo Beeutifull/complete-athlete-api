@@ -8,6 +8,7 @@ import { readSeedDir } from '@complete-athlete/seed/fs';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { drizzleExerciseRepo } from '../modules/exercises/repo.js';
 import { createDb, type DbHandle } from './client.js';
 import { databaseStatus, runMigrations } from './migrate.js';
 import * as s from './schema.js';
@@ -296,5 +297,31 @@ describe('athlete, assignment and history', () => {
       exercises: seed.exercises.filter((e) => e.id !== 'back_squat'),
     };
     await expect(loadSeed(handle.db, withoutSquat)).rejects.toThrow(/back_squat/);
+  });
+});
+
+describe('exercise repo (Drizzle) against the seeded database', () => {
+  it('lists with filters and finds by id, same results as the in-memory repo', async () => {
+    const repo = drizzleExerciseRepo(handle.db);
+    const { seed } = checkSeed(readSeedDir(seedDir));
+    if (!seed) throw new Error('seed invalid');
+    const squats = await repo.list({ pattern: 'SQUAT', drill: false });
+    expect(squats.map((e) => e.id)).toEqual(
+      seed.exercises
+        .filter((e) => e.pattern === 'SQUAT' && !e.drill)
+        .map((e) => e.id)
+        .sort(),
+    );
+    const gated = await repo.list({ aclClassification: 'GATED' });
+    expect(gated.map((e) => e.id).sort()).toEqual([
+      'box_jump',
+      'broad_jump',
+      'pogo_hop',
+      'sled_push',
+      'sprint',
+    ]);
+    expect((await repo.findById('back_squat'))?.nameSr).toBe('Zadnji čučanj');
+    expect(await repo.findById('nope')).toBeUndefined();
+    expect((await repo.list({})).length).toBe(seed.exercises.length);
   });
 });

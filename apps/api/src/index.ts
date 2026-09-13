@@ -3,10 +3,11 @@
  * SIGTERM/SIGINT so Coolify's rolling restarts finish in-flight requests.
  * A failed migration exits with code 1 before the port opens (ADR 0010).
  */
+
+import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, type DbHandle } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
-import { buildServer } from './server.js';
 
 const config = loadConfig();
 
@@ -24,7 +25,7 @@ if (config.DATABASE_URL) {
   }
 }
 
-const app = buildServer({
+const app = await buildApp({
   logger: { level: config.LOG_LEVEL },
   ...(handle ? { db: handle.db } : {}),
 });
