@@ -14,3 +14,6 @@ TypeScript on Node 22 LTS for the API, with the domain types and the engine as p
 
 ## Consequences
 One language, one test runner, one linter. The engine exists once and runs in both places. Python's data-science ecosystem is given up for now; a later AI layer can be a separate service.
+
+## Update 2026-09-13
+Node 24 became the Active LTS line; the repo moved from 22 to 24 (`.nvmrc`, `engines`, Dockerfile). Rule stays: production runs the current Active LTS, never a Current release.

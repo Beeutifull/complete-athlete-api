@@ -24,7 +24,7 @@ A plan is **data, not code** ([ADR 0005](docs/adr/0005-zod-everywhere.md), plan 
 
 ## Getting started
 
-Requirements: Node 22 (`.nvmrc`), pnpm 10, Docker (for Postgres and integration tests).
+Requirements: Node 24 LTS (`.nvmrc`), pnpm 10, Docker (for Postgres and integration tests).
 
 ```sh
 pnpm install

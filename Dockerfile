@@ -2,10 +2,10 @@
 # Multi-stage build (ADR 0009, ADR 0011, LEARN COM-41):
 #   build   : full Node image, pnpm install with dev deps, tsc -b compiles every workspace project,
 #             `pnpm deploy` writes a pruned copy of apps/api with production deps only
-#   runtime : node:22-alpine, non-root, only dist + node_modules + package.json, HEALTHCHECK
+#   runtime : node:24-alpine, non-root, only dist + node_modules + package.json, HEALTHCHECK
 # Same image runs locally, in CI and on Coolify.
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=24
 
 # ---------------------------------------------------------------- build
 FROM node:${NODE_VERSION}-alpine AS build
