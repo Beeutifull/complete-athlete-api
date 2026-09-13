@@ -82,10 +82,28 @@ export const OverrideCondition = z
   });
 export type OverrideCondition = z.infer<typeof OverrideCondition>;
 
+/**
+ * What an override may change (document 15 §3.5). Strict: a misspelled key is a schema
+ * error at validation time, not a silent no-op in the gym. The validator checks the merged
+ * slot (original + patch) with the same rules as any other slot.
+ */
+export const SlotPatch = z
+  .object({
+    exerciseId: SnakeId.optional(),
+    variant: z.string().min(1).optional(),
+    prescription: Prescription.optional(),
+    progression: ProgressionRule.optional(),
+    alternatives: z.array(Alternative).optional(),
+  })
+  .strict()
+  .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
+    message: 'patch must change at least one field',
+  });
+export type SlotPatch = z.infer<typeof SlotPatch>;
+
 export const SlotOverride = z.object({
   when: OverrideCondition,
-  /** Partial slot fields to replace; validated structurally after merge by the engine. */
-  set: z.record(z.string(), z.unknown()),
+  set: SlotPatch,
 });
 export type SlotOverride = z.infer<typeof SlotOverride>;
 
@@ -191,12 +209,42 @@ export const WeekOverride = z.object({
   setsDelta: z.partialRecord(SectionType, z.number().int()).optional(),
   skillSets: z.number().int().positive().optional(),
   zone2Minutes: z.record(SessionId, z.number().int().nonnegative()).optional(),
-  retest: z.array(z.string().min(1)).optional(),
+  /** Exercise/test ids from the library to re-test this week (document 07 §5). */
+  retest: z.array(SnakeId).optional(),
 });
 export type WeekOverride = z.infer<typeof WeekOverride>;
 
+/**
+ * Registry of metrics a plan may reference in block entry/exit criteria and gates
+ * (documents 08 §3–§4, 15 §3.8, §9.4). The engine implements every entry; a plan
+ * cannot ask for a metric that does not exist.
+ */
+export const CriterionMetric = z.enum([
+  'completion',
+  'checkin7dAvg',
+  'newLimitedFlags',
+  'painFlagsActive',
+  'painFlag',
+  'assessmentCompleted',
+  'phaseTransition',
+  'weekIndex',
+  'deadHangSeconds',
+  'zone2MinutesLast2Weeks',
+  'hrDriftPct',
+  'lsiQuad',
+  'lsiHamstring',
+  'bilateralLandingPainFree',
+  'kosAdls',
+  'grs',
+  'clinicianClearance',
+  'givingWayLast12mo',
+  'singleLegSquatControl',
+  'effusion',
+]);
+export type CriterionMetric = z.infer<typeof CriterionMetric>;
+
 export const Criterion = z.object({
-  metric: z.string().min(1),
+  metric: CriterionMetric,
   op: z.enum(['>=', '>', '<=', '<', '==', '!=']).optional(),
   value: z.union([z.number(), z.string(), z.boolean()]).optional(),
   field: z.string().optional(),
@@ -243,12 +291,40 @@ export const Scheduling = z.object({
 });
 export type Scheduling = z.infer<typeof Scheduling>;
 
+/** A slot a gate inserts into a session (document 08 §4.3). */
+export const GateAddition = z.object({
+  session: SessionId,
+  section: SectionType,
+  afterSection: SectionType.optional(),
+  slot: ExerciseSlot,
+});
+export type GateAddition = z.infer<typeof GateAddition>;
+
+/** A section slot a gate swaps out, e.g. Zone 2 → VO2 intervals (document 08 §4.2). */
+export const GateReplacement = z.object({
+  session: SessionId,
+  section: SectionType,
+  with: ExerciseSlot,
+});
+export type GateReplacement = z.infer<typeof GateReplacement>;
+
+/** What happens when a gate is open (`unlocks`) or stays closed (`ifClosed`). */
+export const GateEffect = z
+  .object({
+    description: z.string().min(1).optional(),
+    add: z.array(GateAddition).default([]),
+    replace: GateReplacement.optional(),
+    remind: z.object({ week: z.number().int().positive(), message: SnakeId }).optional(),
+  })
+  .strict();
+export type GateEffect = z.infer<typeof GateEffect>;
+
 export const Gate = z.object({
   id: SnakeId,
   notBeforeWeek: z.number().int().positive(),
   criteria: z.array(Criterion).min(1),
-  unlocks: z.record(z.string(), z.unknown()).optional(),
-  ifClosed: z.record(z.string(), z.unknown()).optional(),
+  unlocks: GateEffect.optional(),
+  ifClosed: GateEffect.optional(),
 });
 export type Gate = z.infer<typeof Gate>;
 

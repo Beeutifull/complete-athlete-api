@@ -33,6 +33,22 @@ export function validateProgramTemplate(
     );
   }
 
+  // Every flag a plan reacts to must be declared in parameters.flags (document 15 §3.2);
+  // `a|b` means any of them (document 12 §4.4).
+  const declaredFlags = new Set<string>([
+    ...(template.parameters.flags?.mobility ?? []),
+    ...(template.parameters.flags?.restrictions ?? []),
+    ...(template.parameters.flags?.clinicianClearance ?? []),
+  ]);
+  const checkFlags = (path: string, flag: string | undefined): void => {
+    if (flag === undefined) return;
+    for (const single of flag.split('|')) {
+      if (!declaredFlags.has(single)) {
+        add(path, `flag '${single}' is not declared in parameters.flags`);
+      }
+    }
+  };
+
   const checkExercise = (path: string, exerciseId: string, gatedAllowed: boolean): void => {
     const exercise = exercises.get(exerciseId);
     if (!exercise) {
@@ -48,8 +64,8 @@ export function validateProgramTemplate(
     }
   };
 
-  const checkSlot = (path: string, slot: ExerciseSlot): void => {
-    checkExercise(`${path}.exerciseId`, slot.exerciseId, false);
+  const checkSlot = (path: string, slot: ExerciseSlot, gatedAllowed = false): void => {
+    checkExercise(`${path}.exerciseId`, slot.exerciseId, gatedAllowed);
 
     const { reps, seconds, meters, minutes } = slot.prescription;
     const rule = slot.progression;
@@ -94,10 +110,19 @@ export function validateProgramTemplate(
       }
     });
 
+    // Rule 2 and 1 hold for the slot the athlete actually gets: original merged with the patch.
     slot.overrides.forEach((override, i) => {
-      const replacement = override.set.exerciseId;
-      if (typeof replacement === 'string')
-        checkExercise(`${path}.overrides[${i}].set.exerciseId`, replacement, false);
+      checkFlags(`${path}.overrides[${i}].when.flag`, override.when.flag);
+      const variant = override.set.variant ?? slot.variant;
+      const merged: ExerciseSlot = {
+        exerciseId: override.set.exerciseId ?? slot.exerciseId,
+        prescription: override.set.prescription ?? slot.prescription,
+        progression: override.set.progression ?? slot.progression,
+        alternatives: override.set.alternatives ?? [],
+        overrides: [],
+        ...(variant === undefined ? {} : { variant }),
+      };
+      checkSlot(`${path}.overrides[${i}].set`, merged, gatedAllowed);
     });
   };
 
@@ -110,6 +135,7 @@ export function validateProgramTemplate(
       checkExercise(`${base}.slots[${i}].exerciseId`, slot.exerciseId, false);
     });
     shared.conditional.forEach((c, i) => {
+      checkFlags(`${base}.conditional[${i}].flag`, c.flag);
       c.slots.forEach((slot, j) => {
         checkExercise(`${base}.conditional[${i}].slots[${j}].exerciseId`, slot.exerciseId, false);
       });
@@ -118,11 +144,18 @@ export function validateProgramTemplate(
 
   const sessionIds = new Set<string>();
   template.blocks.forEach((block, b) => {
+    block.weeks.forEach((week, w) => {
+      week.retest?.forEach((id, i) => {
+        if (!exercises.has(id))
+          add(`blocks[${b}].weeks[${w}].retest[${i}]`, `unknown exercise '${id}'`);
+      });
+    });
     block.sessions.forEach((session, s) => {
       sessionIds.add(session.meta.id);
       session.sections.forEach((section, c) => {
         const sectionPath = `blocks[${b}].sessions[${s}].sections[${c}]`;
         section.addIf.forEach((item, i) => {
+          checkFlags(`${sectionPath}.addIf[${i}].flag`, item.flag);
           checkExercise(`${sectionPath}.addIf[${i}].slot.exerciseId`, item.slot.exerciseId, false);
         });
         if (section.refEvenWeeks !== undefined && !(section.refEvenWeeks in template.shared)) {
@@ -177,19 +210,18 @@ export function validateProgramTemplate(
     add('scheduling.order', `must contain each session id exactly once (${parts.join('; ')})`);
   }
 
-  // Gates may reference GATED exercises (that is their purpose); only check that ids exist.
-  type GateUnlocks = {
-    add?: { slot?: { exerciseId?: string } };
-    replace?: { with?: { exerciseId?: string } };
-  };
+  // Gates are the only place a GATED exercise may appear (rule 6), and only when they open.
   template.gates.forEach((gate, g) => {
-    const unlocks = gate.unlocks as GateUnlocks | undefined;
-    const added = unlocks?.add?.slot?.exerciseId;
-    if (added) checkExercise(`gates[${g}].unlocks.add.slot.exerciseId`, added, true);
-    const replaced = unlocks?.replace?.with?.exerciseId;
-    if (replaced) checkExercise(`gates[${g}].unlocks.replace.with.exerciseId`, replaced, true);
-    const closed = (gate.ifClosed as GateUnlocks | undefined)?.add?.slot?.exerciseId;
-    if (closed) checkExercise(`gates[${g}].ifClosed.add.slot.exerciseId`, closed, false);
+    gate.unlocks?.add.forEach((addition, i) => {
+      checkSlot(`gates[${g}].unlocks.add[${i}].slot`, addition.slot, true);
+    });
+    if (gate.unlocks?.replace)
+      checkSlot(`gates[${g}].unlocks.replace.with`, gate.unlocks.replace.with, true);
+    gate.ifClosed?.add.forEach((addition, i) => {
+      checkSlot(`gates[${g}].ifClosed.add[${i}].slot`, addition.slot, false);
+    });
+    if (gate.ifClosed?.replace)
+      checkSlot(`gates[${g}].ifClosed.replace.with`, gate.ifClosed.replace.with, false);
   });
 
   return errors;
