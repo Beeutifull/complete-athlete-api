@@ -14,11 +14,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build": "pnpm -r --filter './packages/*' --filter './apps/*' build",
-    "clean": "pnpm -r exec rm -rf dist"
+    "clean": "pnpm -r exec rm -rf dist",
+    "schema:generate": "tsx scripts/generate-schema.ts",
+    "schema:check": "pnpm schema:generate && git diff --exit-code -- schema"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",
     "@types/node": "^22.20.2",
+    "tsx": "^4.23.13",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
   },

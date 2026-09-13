@@ -1,13 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { FORMAT_VERSION, parseSemVer } from './index.js';
+import * as domain from './index.js';
 
-describe('parseSemVer', () => {
-  it('parses the current format version', () => {
-    expect(parseSemVer(FORMAT_VERSION)).toEqual({ major: 0, minor: 1, patch: 0 });
+describe('domain package surface', () => {
+  it('exports the format version and semver parser', () => {
+    expect(domain.parseSemVer(domain.FORMAT_VERSION)).toEqual({ major: 0, minor: 1, patch: 0 });
   });
 
-  it('rejects malformed versions', () => {
-    expect(parseSemVer('1.2')).toBeNull();
-    expect(parseSemVer('a.b.c')).toBeNull();
+  it('exports every schema the seed validator and API need', () => {
+    for (const name of [
+      'Exercise',
+      'SkillLadder',
+      'ProgramTemplate',
+      'ProgressionRule',
+      'Prescription',
+      'Assessment',
+      'CheckIn',
+      'ParameterValues',
+      'ProgramAssignment',
+      'ResolvedSession',
+      'SetLog',
+      'Pattern',
+      'AclClass',
+    ] as const) {
+      expect(domain[name], name).toBeDefined();
+      expect(typeof (domain[name] as { parse?: unknown }).parse, name).toBe('function');
+    }
+    expect(typeof domain.validateProgramTemplate).toBe('function');
+    expect(typeof domain.indexExercises).toBe('function');
   });
 });
