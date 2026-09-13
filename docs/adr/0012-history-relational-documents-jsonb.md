@@ -1,5 +1,5 @@
 # 0012 — Training history is relational; content and assessments are validated jsonb documents
-2026-09-13 · Proposed (accepted when docs/design/database.md is approved)
+2026-09-13 · Accepted
 
 ## Context
 The first logged workout makes the history tables expensive to change. Plans, the exercise library and

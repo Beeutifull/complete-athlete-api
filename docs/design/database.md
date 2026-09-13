@@ -1,6 +1,6 @@
 # Baza podataka: dizajn šeme (COM-31)
 
-Status: **predlog za pregled**, 2026-09-13. Kod se ne piše dok ovaj dokument nije odobren.
+Status: **odobreno 2026-09-13** (pitanja iz §6 odgovorena, vidi §7). Kod prati ovaj dokument; odstupanja se upisuju ovde.
 Ulaz: dizajn dokument "Backend API — Dizajn i odluke" §4, dokument 15 §2, `packages/domain` (WorkoutLog, Assessment,
 ProgramAssignment), ADR 0004 (Postgres + Drizzle), ADR 0007 (User ≠ Athlete), ADR 0010 (migrate-on-start).
 
@@ -92,7 +92,7 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
 | 4 | jsonb dokumenti sa izvučenim kolonama | 20 tabela za plan, ili sve u jsonb bez kolona | plan se čita ceo i validira zod-om (već postoji); kolone samo za filtere koji stvarno postoje. |
 | 5 | `program_templates` PK `(id, version)`, dodela referencira oboje | samo `id`, verzija u jsonb | dokument 15 §7: aktivna dodela ostaje na svojoj verziji; FK to garantuje. |
 | 6 | `state_version` na dodeli | migrirati `state` SQL-om | oblik stanja engine-a će se menjati kroz faze 1–4; engine zna da pročita v1 i upiše v2, SQL ne zna. |
-| 7 | `uuid` PK generisan u bazi (`gen_random_uuid()`) | serijski int; UUIDv7 iz aplikacije | uuid da klijent (offline telefon, Mobile App) može da generiše id pre sinhronizacije; v7 (vremenski sortiran) je bolji za indekse pri velikom volumenu, ali za ovaj obim nije vredan zavisnosti. Ako Postgres 18 na Coolify-u ima `uuidv7()`, koristimo njega. |
+| 7 | `uuid` PK, podrazumevano **`uuidv7()`** iz Postgresa 18 | serijski int; `gen_random_uuid()` (v4); v7 iz aplikacije | uuid da klijent (offline telefon) može da generiše id pre sinhronizacije; v7 je vremenski sortiran pa se novi redovi upisuju na kraj indeksa. Postgres 18 ga ima ugrađenog, bez zavisnosti. Klijent koji generiše id offline koristi v7 biblioteku, oblik je isti. |
 | 8 | `timestamptz` za trenutke, `date` za planirane dane, `timezone` na atleti | sve `timestamptz` | "trening planiran za ponedeljak" je dan, ne trenutak; "set logovan" je trenutak. Mešanje ta dva je klasičan izvor grešaka oko ponoći i letnjeg vremena. |
 | 9 | `numeric` za kg i RPE | `real`/`double` | tačne decimale za 2,5 kg korake i 0,5 RPE; provere u bazi (`rpe * 2 = floor(rpe * 2)`). |
 | 10 | Bez soft delete, bez audit tabela | `deleted_at` svuda | jedan korisnik, backup dnevni (COM-36); soft delete komplikuje svaki upit bez potrebe u V1. |
@@ -105,7 +105,7 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
   (ADR 0010). `/health` dobija `database: ok | error` i vreme poslednje migracije.
 - Testovi: **testcontainers** diže pravi Postgres po test fajlu; test upisuje trening sa tri serije i čita "prošli
   put" za vežbu; test da `CHECK` odbija RPE 6,3; test da druga ACTIVE dodela pada na unique indeksu.
-- Lokalno: `docker compose up db` (Postgres 17, isti major kao staging).
+- Lokalno: `docker compose up db` (Postgres **18**, isti major kao staging na Coolify-u; Coolify podržava 14–18 nativno).
 
 ## 5. Šta ovaj dokument ne rešava (i gde)
 
@@ -120,3 +120,10 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
 1. **Jedna tabela `body_logs`** (masa + obim u istom redu) umesto dve iz prvog dizajna: slažeš se?
 2. **`athlete_id` dupliran** na istoriji radi jednostavnih upita: slažeš se sa tim kompromisom (dupliranje vs join)?
 3. **Postgres verzija na Coolify-u**: 17 ili 18? Utiče na `uuidv7()` i na lokalni `docker compose`.
+
+## 7. Odgovori vlasnika (2026-09-13)
+
+1. Jedna tabela `body_logs`: **da**.
+2. `athlete_id` dupliran na istoriji: **da**.
+3. Verzije: **najnovije stabilne**. Postgres **18** (18.6, podržan do novembra 2030, Coolify ga nudi kao servis),
+   Node **24 LTS** (aktivni LTS; 26 je "Current" bez LTS statusa i ne ide u produkciju). Node prelazak je zaseban PR.
