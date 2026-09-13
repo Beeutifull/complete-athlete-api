@@ -194,6 +194,25 @@ describe('validateProgramTemplate (document 15 §4)', () => {
     expect(errors.map((e) => e.path)).toContain('scheduling.order');
   });
 
+  it('9: rejects a template whose formatVersion major differs from the supported one', () => {
+    const errors = validate(
+      template((t) => {
+        t.meta.formatVersion = '1.0.0';
+      }),
+    );
+    expect(errors.map((e) => e.path)).toContain('meta.formatVersion');
+  });
+
+  it('9: accepts a newer minor of the same format major', () => {
+    expect(
+      validate(
+        template((t) => {
+          t.meta.formatVersion = '0.7.0';
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it('collects several errors instead of stopping at the first', () => {
     const errors = validate(
       template((t) => {

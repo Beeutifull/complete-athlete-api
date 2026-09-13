@@ -1,5 +1,6 @@
 import type { ExerciseIndex } from './exercise.js';
 import type { ExerciseSlot, ProgramTemplate } from './program.js';
+import { FORMAT_VERSION, parseSemVer } from './version.js';
 
 export interface ValidationError {
   /** JSON-ish path into the template, e.g. `blocks[0].sessions[2].sections[1].slots[0].exerciseId`. */
@@ -20,6 +21,17 @@ export function validateProgramTemplate(
 ): ValidationError[] {
   const errors: ValidationError[] = [];
   const add = (path: string, message: string) => errors.push({ path, message });
+
+  // Rule 9: the template's format major must be the one this package supports.
+  // Minor/patch differences are forward compatible (document 15 §7).
+  const supported = parseSemVer(FORMAT_VERSION);
+  const declared = parseSemVer(template.meta.formatVersion);
+  if (supported && declared && declared.major !== supported.major) {
+    add(
+      'meta.formatVersion',
+      `format major ${declared.major} is not supported (this package supports ${supported.major}.x)`,
+    );
+  }
 
   const checkExercise = (path: string, exerciseId: string, gatedAllowed: boolean): void => {
     const exercise = exercises.get(exerciseId);
