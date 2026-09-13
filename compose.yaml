@@ -1,6 +1,7 @@
 # Local Postgres, same major as staging (Coolify Postgres 18 service).
 #   docker compose up -d db
-#   DATABASE_URL=postgres://postgres:postgres@localhost:5432/complete_athlete pnpm seed:load
+#   DATABASE_URL=postgres://postgres:postgres@localhost:5433/complete_athlete pnpm seed:load
+# Host port defaults to 5433 so a Postgres already running on 5432 is not in the way; override with DB_PORT.
 services:
   db:
     image: postgres:18-alpine
@@ -9,7 +10,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: complete_athlete
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5433}:5432"
     volumes:
       # Postgres 18 images mount the data directory at /var/lib/postgresql (not .../data)
       - pgdata:/var/lib/postgresql

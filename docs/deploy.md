@@ -36,6 +36,11 @@ nikad ne gradi nešto što CI nije već izgradio.
 `/health` vraća sha komita koji radi. Ako vidiš `"gitSha":"dev"`, build arg nije stigao: u *Build Variables*
 dodaj `SOURCE_COMMIT` ručno ili proveri verziju Coolify-a.
 
+## Backup
+
+Noćni backup Postgres servisa na Hetzner Object Storage i restore proba: [runbooks/backup-restore.md](runbooks/backup-restore.md).
+Baza ne prima podatke iz treninga dok restore nije jednom odrađen (COM-36).
+
 ## DNS
 
 Jedan `A` zapis: `api-staging.<domen>` → IPv4 Hetzner servera (i `AAAA` ako server ima IPv6). Ništa drugo;

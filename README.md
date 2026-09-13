@@ -32,7 +32,7 @@ pnpm lint        # biome
 pnpm typecheck   # tsc -b across the workspace
 pnpm test        # vitest (includes the seed files)
 pnpm seed:validate   # parse seed/*.yaml, report every issue with file and path
-pnpm db:up           # Postgres 18 in Docker (compose.yaml)
+pnpm db:up           # Postgres 18 in Docker on localhost:5433 (compose.yaml; DB_PORT to change)
 cp .env.example .env
 pnpm seed:load       # migrate + write exercises, ladders, program (idempotent)
 pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health → database: ok
@@ -42,7 +42,7 @@ pnpm db:generate     # after editing apps/api/src/db/schema.ts: new SQL migratio
 Integration tests start a throwaway Postgres 18 with testcontainers, so `pnpm test` needs Docker running.
 
 Same image as production: `docker build -t complete-athlete-api:local . && docker run --rm -p 3000:3000 complete-athlete-api:local`.
-Deployment (Coolify, DNS, health checks) is described in [docs/deploy.md](docs/deploy.md).
+Deployment (Coolify, DNS, health checks) is described in [docs/deploy.md](docs/deploy.md); backup and restore in [docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md). CI runs the restore drill on every PR.
 
 Copy `.env.example` to `.env` for local configuration. `.env` files are never committed.
 
