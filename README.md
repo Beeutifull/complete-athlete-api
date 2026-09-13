@@ -35,7 +35,7 @@ pnpm seed:validate   # parse seed/*.yaml, report every issue with file and path
 pnpm db:up           # Postgres 18 in Docker (compose.yaml)
 cp .env.example .env
 pnpm seed:load       # migrate + write exercises, ladders, program (idempotent)
-pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health → database: ok
+pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health → database: ok; /docs → OpenAPI
 pnpm db:generate     # after editing apps/api/src/db/schema.ts: new SQL migration in apps/api/drizzle
 ```
 
