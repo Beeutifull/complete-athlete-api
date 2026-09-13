@@ -42,10 +42,13 @@ jobs:
       - name: JSON Schema is up to date (regenerate and diff)
         run: pnpm schema:check
 
+      - name: SQL migrations match src/db/schema.ts (regenerate and diff)
+        run: pnpm db:check
+
       - name: Seed files parse and validate against the domain schemas
         run: pnpm seed:validate
 
-      - name: Docker image builds, stays under 200 MB and answers /health with this commit
+      - name: Docker image builds (< 200 MB), migrates a fresh Postgres 18, answers /health with db ok, loads seed
         env:
           IMAGE: complete-athlete-api:ci
         run: |
@@ -53,11 +56,18 @@ jobs:
           size=$(docker image inspect "$IMAGE" --format '{{.Size}}')
           echo "image size: $((size / 1024 / 1024)) MB"
           test "$size" -lt $((200 * 1024 * 1024))
-          cid=$(docker run -d -p 3000:3000 "$IMAGE")
+          docker network create ci-net
+          docker run -d --name ci-db --network ci-net -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=complete_athlete postgres:18-alpine
+          for i in $(seq 1 30); do docker exec ci-db pg_isready -U postgres -d complete_athlete && break; sleep 1; done
+          cid=$(docker run -d --network ci-net -p 3000:3000 -e NODE_ENV=production \
+            -e DATABASE_URL=postgres://postgres:postgres@ci-db:5432/complete_athlete "$IMAGE")
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3000/health > health.json; then break; fi
             sleep 1
           done
           cat health.json
           grep -q "\"gitSha\":\"${GITHUB_SHA}\"" health.json
-          docker rm -f "$cid"
+          grep -q '"database":"ok"' health.json
+          docker exec "$cid" node dist/cli/seed-load.js | tee seed.json
+          grep -q '"programTemplates":{"inserted":1' seed.json
+          docker rm -f "$cid" ci-db

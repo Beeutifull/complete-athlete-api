@@ -9,7 +9,7 @@ nikad ne gradi nešto što CI nije već izgradio.
 | Korak | Ko | Gde je definisano |
 | -- | -- | -- |
 | lint, typecheck, test, seed:validate, docker build + smoke `/health` | GitHub Actions | `.github/workflows/ci.yml` |
-| merge u `main` → webhook → `docker build` → zamena kontejnera | Coolify | aplikacija `api-staging` |
+| merge u `main` → webhook → `docker build` → **migracije pri startu** → zamena kontejnera | Coolify | aplikacija `api-staging`, `apps/api/src/index.ts` |
 | tag `v*` → isto za production | Coolify | aplikacija `api-production` (COM-37) |
 | `/health` sa `gitSha` iz build arg-a | kod | `apps/api/src/server.ts`, `Dockerfile` (`SOURCE_COMMIT` → `GIT_SHA`) |
 
@@ -22,10 +22,15 @@ nikad ne gradi nešto što CI nije već izgradio.
 4. *Domains*: `https://api-staging.<domen>`. Coolify sam izdaje Let's Encrypt sertifikat kad DNS pokazuje na server.
 5. *Health Check*: uključi; *Path* `/health`, *Port* `3000`, *Interval* 30 s. Coolify prebacuje saobraćaj na novi
    kontejner tek kad ovo prođe (zero-downtime).
-6. *Environment Variables*: za sada ništa obavezno. `NODE_ENV`, `PORT`, `HOST` su u image-u. Kad stigne baza
-   (COM-31): `DATABASE_URL` kao *Build Variable = off*, samo runtime.
-7. *Webhooks* / *Auto Deploy*: uključeno (podrazumevano za GitHub App source). Svaki push u `main` pokreće deploy.
-8. Prvi deploy: *Deploy* dugme. Log mora da završi sa `Container started` i zelenim health checkom.
+6. **Baza**: u istom projektu *Add Resource* → *Database* → **PostgreSQL 18**. Coolify da interni URL oblika
+   `postgres://postgres:<lozinka>@<ime-servisa>:5432/postgres`. Napravi bazu `complete_athlete` (Coolify terminal:
+   `createdb -U postgres complete_athlete`) ili koristi `postgres` bazu; bitno je da `DATABASE_URL` pokazuje na nju.
+7. *Environment Variables* aplikacije: `DATABASE_URL` (runtime, **ne** build variable), `NODE_ENV=production`.
+   `PORT` i `HOST` su u image-u. Bez `DATABASE_URL` u produkciji proces odbija start sa jasnom porukom.
+8. Posle prvog uspešnog deploya, jednom: Coolify → aplikacija → *Terminal* → `node dist/cli/seed-load.js`.
+   Upisuje biblioteku, lestvice i plan; drugi put ne menja ništa (ADR 0010: seed je komanda, ne deploy korak).
+9. *Webhooks* / *Auto Deploy*: uključeno (podrazumevano za GitHub App source). Svaki push u `main` pokreće deploy.
+10. Prvi deploy: *Deploy* dugme. Log mora da završi sa `Container started` i zelenim health checkom.
 
 `SOURCE_COMMIT` Coolify prosleđuje kao build arg pri Dockerfile buildu; Dockerfile ga upisuje u `GIT_SHA`, pa
 `/health` vraća sha komita koji radi. Ako vidiš `"gitSha":"dev"`, build arg nije stigao: u *Build Variables*
@@ -40,7 +45,7 @@ Coolify-ev Traefik prima 80/443 i rutira po hostu.
 
 ```sh
 curl -s https://api-staging.<domen>/health | jq
-# očekivano: {"status":"ok","name":"complete-athlete-api","version":"0.1.0","gitSha":"<sha komita u main>",...}
+# očekivano: {"status":"ok",...,"gitSha":"<sha komita u main>","database":"ok","migrations":{"applied":N,...}}
 git rev-parse origin/main   # mora da se poklapa sa gitSha
 ```
 
@@ -57,7 +62,8 @@ curl -s localhost:3000/health
 | Simptom | Prvo proveri |
 | -- | -- |
 | Coolify build pada na `pnpm install --frozen-lockfile` | lockfile nije ažuriran u PR-u; CI bi to već uhvatio |
-| Kontejner starta pa umre | `docker logs` u Coolify-u; `PORT` mora biti 3000 ili promeni *Ports Exposes* |
+| Kontejner starta pa umre | `docker logs` u Coolify-u; `PORT` mora biti 3000 ili promeni *Ports Exposes*; `migration failed` u logu = baza nedostupna ili loš `DATABASE_URL` (proces namerno izlazi, stari kontejner ostaje) |
+| `/health` vraća 503 i `"database":"error"` | baza pala ili mreža između servisa; Coolify health check tada ne prebacuje saobraćaj |
 | Health check crven, `/health` radi ručno | *Health Check Path* / *Port* u Coolify-u ne odgovaraju |
 | `gitSha: dev` na stagingu | build arg `SOURCE_COMMIT` nije prosleđen (vidi gore) |
 | Sertifikat ne izlazi | DNS još ne pokazuje na server ili port 80 nije otvoren ka Traefiku |
