@@ -1,0 +1,3274 @@
+# Biblioteka vežbi V1 (dokument 10, 10b, 10c; v1 odobreno 2026-09-10, konsolidovano COM-24).
+# Seed podatak: plan referencira vežbe po stabilnom `id`-u. Šema: packages/domain Exercise.
+#   - 74 osnovne stavke (sa cue-ovima, greškama i "zašto" iz 10b/10c)
+#   - 56 dopunskih iz §2.15: drilovi iz dokumenta 12 (`drill: true`), supstituti iz dokumenta 09,
+#     izolacije (`isolation: true`); minimalni zapisi dok stavka ne uđe u plan
+#   - `available: false` = oprema nije u referentnoj sali (sled, rings)
+#   - stepMode: kg (+ stepKg) | pin (sledeći pin na spravi) | pair (sledeći par bučica) | none
+#   - defaultReps: "6", "8-12", "30s", "40m", "30min" (dokument 10 §1.2)
+exercises:
+  # ---------------------------------------------------------------- SQUAT (10b §3.1)
+  - id: back_squat
+    name: Back squat
+    nameSr: Zadnji čučanj
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [adductors, hamstrings, erectors, core]
+    qualities: [MAX_STRENGTH, HYPERTROPHY]
+    equipment: [barbell, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 5
+    regressions: [goblet_squat, leg_press]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Bez bola i otoka; dubina slobodna (strain iznad 50° fleksije ≈ 0); kontrolisan tempo u poslednjih 30° ekstenzije, bez odskoka na dnu ni zabravljivanja na vrhu. Prve 2 nedelje pete podignute ako je skočni zglob LIMITED."
+    cues:
+      - Šipka na trapezu, laktovi pod šipku
+      - Kolena prate stopala
+      - Spusti se kontrolisano, ustani bez trzaja
+      - Izdah na vrhu, ne zaključavaj kolena
+    mistakes:
+      - Pete se odižu (skočni flag)
+      - Kolena padaju unutra pri ustajanju
+      - Odskok sa dna
+    why: Glavni obrazac maksimalne snage donjeg dela; kvadriceps se gradi u dubokoj fleksiji gde je ACL neopterećen.
+
+  - id: front_squat
+    name: Front squat
+    nameSr: Prednji čučanj
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [upper_back, core, adductors]
+    qualities: [MAX_STRENGTH, HYPERTROPHY]
+    equipment: [barbell, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 5
+    regressions: [goblet_squat]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Isto pravilo kao back_squat: dubina slobodna, tempo u završnoj ekstenziji, bez odskoka. Uspravniji trup drži koleno u dubljoj fleksiji duže, što je za koleno povoljno."
+    cues:
+      - Laktovi visoko, šipka na ramenima ne na rukama
+      - Trup uspravan, kao da sediš između kolena
+      - Kontrolisano gore
+    mistakes:
+      - Laktovi padaju i šipka klizi
+      - Pete se odižu
+      - Skraćena dubina zbog torakalne slabosti
+    why: Zamena za back squat kad je rack zauzet ili donja leđa umorna; više kvadricepsa i gornjih leđa po kilogramu.
+
+  - id: goblet_squat
+    name: Goblet squat
+    nameSr: Goblet čučanj
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [core, upper_back, adductors]
+    qualities: [HYPERTROPHY, MOBILITY]
+    equipment: [dumbbell, kettlebell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [bodyweight_squat]
+    progressions: [front_squat, back_squat]
+    aclClassification: CONDITIONAL
+    aclNote: "Isto pravilo kao back_squat. Podrazumevana regresija u proceni (dokument 05 §3.4) i prve 2 nedelje kad je deep squat LIMITED, uz pete podignute."
+    cues:
+      - Teg uz grudi, laktovi dole
+      - Sedni između kolena
+      - Gurni kolena ka napolje, pete dole
+    mistakes:
+      - Teg se odvaja od grudi
+      - Trup pada napred
+      - Plitak čučanj
+    why: Uči i proverava dubinu bez šipke; teg ispred tela dozvoljava uspravniji trup i lakši skočni zglob.
+
+  - id: leg_press
+    name: Leg press
+    nameSr: Potisak nogama (leg press)
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, adductors]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: [hack_squat, back_squat]
+    aclClassification: CONDITIONAL
+    aclNote: "Zatvoreni lanac, bez ograničenja dubine ako nema bola; ne zaključavati kolena na vrhu (poslednjih 30° kontrolisano); jednonožna varijanta bez odskoka. Koristi se i za aproksimaciju LSI (spike COM-8, gate trčanje)."
+    cues:
+      - Stopala širine kukova, cela stopala na platformi
+      - Spusti dok kukovi ne krenu da se odižu
+      - Gore bez zaključavanja
+    mistakes:
+      - Zaključana kolena pod teretom
+      - Kukovi se odižu sa sedišta u dubini
+      - Pete se odvajaju
+    why: Supstitucija za squat kad su rack ili leđa problem; dozvoljava visok volumen kvadricepsa bez opterećenja kičme.
+
+  - id: hack_squat
+    name: Hack squat
+    nameSr: Hack čučanj
+    pattern: SQUAT
+    primaryMuscles: [quads]
+    secondaryMuscles: [glutes, adductors]
+    qualities: [HYPERTROPHY]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [leg_press]
+    progressions: [back_squat]
+    aclClassification: CONDITIONAL
+    aclNote: "Isto kao leg_press; sprava fiksira putanju, pa je kontrola završne ekstenzije jedini uslov."
+    cues:
+      - Leđa uz naslon, stopala napred dovoljno da koleno ne ide preko prstiju previše
+      - Kontrolisano do dna
+      - Gore do 90% ekstenzije
+    mistakes:
+      - Odskok sa dna
+      - Stopala previsoko pa se pete odižu
+      - Zaključavanje na vrhu
+    why: Hipertrofija kvadricepsa u fiksiranoj putanji, bez balansa i bez opterećenja kičme.
+
+  - id: leg_extension
+    name: Leg extension
+    nameSr: Ekstenzija kolena na spravi
+    pattern: SQUAT
+    primaryMuscles: [quads]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY]
+    equipment: [machine]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "10-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Otvoreni lanac; dozvoljen u opsegu 90–45°, bez teške pune ekstenzije dok simetrija snage (LSI) nije ≥ 90% (dokument 01 §5.2, spike COM-8 zaključak 4). Laka do umerena težina, tempo 2 s gore / 3 s dole. Koristi se i kao mera LSI."
+    cues:
+      - Zaustavi pre pune ekstenzije, kao da ostavljaš 45°
+      - Sporo dole
+      - Kuk ostaje na sedištu
+    mistakes:
+      - Zamah do pune ekstenzije
+      - Previsoka težina
+      - Trzaj iz donje pozicije
+    why: Izolovan kvadriceps za simetriju L/D, koja je uslov za svaki kasniji gate; nije u Bloku 1 ali ulazi kroz supstituciju ako squat ne može.
+
+  - id: step_down
+    name: Step-down
+    nameSr: Spuštanje sa kutije (step-down)
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, calves, core]
+    qualities: [SKILL, TISSUE_TOLERANCE, HYPERTROPHY]
+    equipment: [box, bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [split_squat]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Kontrola bez valgus kolapsa i bez pada kuka je cilj, ne težina; tempo 3 s dole; kutija 20 cm dok flag iz procene stoji. Isto što i test iz dokumenta 05 §3.3, sada kao trening. Ne prelazi na skok ili deceleraciju."
+    cues:
+      - Koleno prati drugi prst stopala
+      - Kuk ravan, karlica ne pada
+      - Tri sekunde dole, peta lagano dodirne pod
+    mistakes:
+      - Koleno pada unutra
+      - Trup se naginje da kompenzuje
+      - Brz, nekontrolisan silazak
+    why: Neuromuskularna kontrola kolena pri spuštanju, direktno iz flag-a u proceni; put ka LSI i gate-u trčanje.
+
+  - id: bodyweight_squat
+    name: Bodyweight squat
+    nameSr: Čučanj bez tega
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, core]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: [deep_squat_hold]
+    progressions: [goblet_squat]
+    aclClassification: CONDITIONAL
+    aclNote: "Isto pravilo kao svaki squat: kontrolisano u poslednjih 30° gore, bez odskoka. Kao warmup se radi lagano i namerno."
+    cues:
+      - Ruke ispred, sedni između kolena
+      - Proveri dubinu i pete pre nego što uzmeš teg
+    mistakes:
+      - Pete se odižu
+      - Brzo, bez pažnje na kolena
+    why: Warmup i provera dubine bez tega pre glavne vežbe; isti obrazac kao squat, nulta cena.
+
+  - id: deep_squat_hold
+    name: Deep squat hold
+    nameSr: Držanje dubokog čučnja
+    pattern: SQUAT
+    primaryMuscles: [adductors, glutes, calves]
+    secondaryMuscles: [quads, erectors]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "30s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [bodyweight_squat]
+    aclClassification: CONDITIONAL
+    aclNote: "Statična pozicija u dubokoj fleksiji je za koleno neopterećena; jedini uslov je kontrolisan ustanak. Pete podignute ako je skočni zglob flagovan."
+    cues:
+      - Pete dole, kolena napolje
+      - Trup što uspravniji, laktovi guraju kolena
+      - Diši
+    mistakes:
+      - Pete se odižu
+      - Trup pada između kolena
+      - Zadržavanje daha
+    why: Mobilnost kuka i skočnog zgloba u istoj poziciji koju squat traži; warmup, cooldown i mobility set (dokument 07 §3).
+
+  - id: knee_to_wall
+    name: Knee-to-wall
+    nameSr: Knee-to-wall mobilizacija skočnog zgloba
+    pattern: SQUAT
+    primaryMuscles: [calves]
+    secondaryMuscles: []
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Peta ostaje na podu, koleno ide pravo napred ka zidu
+      - Pomeri stopalo dalje kad koleno lako dodiruje
+      - U cooldownu drži 45 s kao istezanje lista
+    mistakes:
+      - Peta se odiže
+      - Koleno beži unutra da bi dodirnulo zid
+    why: Direktno iz flag-a u proceni (dorzifleksija < 10 cm ili asimetrija); u warmupu kao mobilizacija (10 ponavljanja), u cooldownu i mobility setu kao istezanje.
+
+  # ---------------------------------------------------------------- LUNGE (10b §3.2)
+  - id: split_squat
+    name: Split squat
+    nameSr: Split čučanj
+    pattern: LUNGE
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, adductors, core]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [dumbbell, bench]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [reverse_lunge]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Prednje koleno prati stopalo, ne unutra
+      - Trup uspravan, spusti se pravo dole
+      - Peta prednje noge nosi
+    mistakes:
+      - Koleno pada unutra
+      - Korak prekratak pa peta ustaje
+      - Prenos na zadnju nogu
+    why: Unilateralna kontrola kolena i kuka bez deceleracije; simetrija L/D koja je uslov za svaki kasniji gate.
+
+  - id: reverse_lunge
+    name: Reverse lunge
+    nameSr: Iskorak unazad
+    pattern: LUNGE
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, core]
+    qualities: [MOBILITY, TISSUE_TOLERANCE]
+    equipment: [bodyweight, dumbbell]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: [split_squat]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Korak nazad, prednja noga ostaje mirna
+      - Koleno zadnje noge lagano dodirne pod
+      - Vrati se preko pete prednje noge
+    mistakes:
+      - Prednje koleno ide preko prstiju pod teretom
+      - Gubitak balansa jer je korak prekratak
+    why: Warmup za unilateralnu kontrolu pre squat-a; kad postane trening, sledeći korak posle split squat-a.
+
+  - id: hip_flexor_stretch
+    name: Half-kneeling hip flexor stretch
+    nameSr: Istezanje fleksora kuka (klečeći)
+    pattern: LUNGE
+    primaryMuscles: [hip_flexors]
+    secondaryMuscles: [quads]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "45s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Karlica podvučena, rebra dole
+      - Pomeri se napred iz kuka, ne iz donjih leđa
+      - 45 s, disanje
+    mistakes:
+      - Izvijanje lumbalnog dela
+      - Koleno prednje noge previše napred
+    why: Sedenje i squat skraćuju fleksore; cooldown i mobility set (dokument 07 §3.2, §3.4).
+
+  # ---------------------------------------------------------------- HINGE (10b §3.3)
+  - id: romanian_deadlift
+    name: Romanian deadlift
+    nameSr: Rumunsko mrtvo dizanje
+    pattern: HINGE
+    primaryMuscles: [hamstrings, glutes]
+    secondaryMuscles: [erectors, lats, forearms]
+    qualities: [MAX_STRENGTH, HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [barbell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 5
+    regressions: [hip_hinge_drill, hip_thrust]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Guraj kukove nazad, šipka uz butine
+      - Ekscentrik 3 s
+      - Leđa ravna, hamstring se zategne kao struna
+      - Gore stisni gluteus, ne izvijaj se
+    mistakes:
+      - Savijanje donjih leđa
+      - Šipka odlazi od tela
+      - Pretvaranje u čučanj (kolena previše savijena)
+    why: Hamstring snaga kao prioritet za koleno i hinge obrazac; kontrolisan ekscentrik za tkivo.
+
+  - id: trap_bar_deadlift
+    name: Trap-bar deadlift
+    nameSr: Mrtvo dizanje sa trap šipkom
+    pattern: HINGE
+    primaryMuscles: [glutes, quads, hamstrings]
+    secondaryMuscles: [erectors, upper_back, forearms]
+    qualities: [MAX_STRENGTH]
+    equipment: [trap_bar]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "5"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 5
+    regressions: [romanian_deadlift]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Hibrid squat/hinge: start je iz ~70° fleksije kolena pod velikim opterećenjem, pa važi squat pravilo o završnoj ekstenziji (kontrolisano, bez zaključavanja). Strožije od HINGE klase patterna, namerno."
+    cues:
+      - Kukovi i ramena kreću zajedno
+      - Guraj pod od sebe
+      - Završi uspravno, bez naginjanja nazad
+    mistakes:
+      - Kukovi lete gore pre šipke
+      - Pogled gore i izvijanje
+      - Spuštanje bez kontrole
+    why: Najsigurnije teško mrtvo dizanje sa neutralnim hvatom; kandidat za Blok 2 kad snaga poraste, i supstitucija za RDL kad je potrebna veća apsolutna snaga.
+
+  - id: hip_thrust
+    name: Hip thrust
+    nameSr: Hip thrust
+    pattern: HINGE
+    primaryMuscles: [glutes]
+    secondaryMuscles: [hamstrings, adductors, core]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [barbell, bench]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: kg
+    stepKg: 5
+    regressions: [glute_bridge]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Brada dole, rebra dole
+      - Gore do ravne linije kolena–kukovi–ramena, ne preko
+      - Pauza 1 s na vrhu
+    mistakes:
+      - Izvijanje lumbalnog dela na vrhu
+      - Stopala predaleko (hamstring preuzima) ili preblizu (kvadriceps)
+      - Odskok
+    why: Gluteus i hamstring bez opterećenja kičme; hinge regresija u proceni i estetski prioritet.
+
+  - id: glute_bridge
+    name: Glute bridge
+    nameSr: Glute bridge (most)
+    pattern: HINGE
+    primaryMuscles: [glutes]
+    secondaryMuscles: [hamstrings, core]
+    qualities: [HYPERTROPHY, MOBILITY]
+    equipment: [bodyweight, dumbbell]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "10-15"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: []
+    progressions: [hip_thrust]
+    aclClassification: SAFE
+    cues:
+      - Pete u pod, stisni gluteus na vrhu
+      - Karlica podvučena
+      - Sporo dole
+    mistakes:
+      - Izvijanje leđa umesto ekstenzije kuka
+      - Guranje kroz prste
+    why: Najjednostavniji hinge bez opreme; warmup, aktivacija i regresija hip thrust-a.
+
+  - id: lying_leg_curl
+    name: Lying leg curl
+    nameSr: Ležeći pregib nogu
+    pattern: HINGE
+    primaryMuscles: [hamstrings]
+    secondaryMuscles: [calves]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [glute_bridge]
+    progressions: [nordic_curl_regression]
+    aclClassification: SAFE
+    cues:
+      - Kukovi uz jastuk, ne odiži
+      - 3 s dole
+      - Puna fleksija, kontrolisano
+    mistakes:
+      - Kukovi se odižu i pomažu
+      - Trzaj iz donje pozicije
+      - Poluopseg
+    why: Direktan hamstring rad kao zaštita kolena; treći hamstring stimulus u nedelji (sesija C).
+
+  - id: nordic_curl_regression
+    name: Nordic curl (band-assisted)
+    nameSr: Nordic curl regresija (sa trakom)
+    pattern: HINGE
+    primaryMuscles: [hamstrings]
+    secondaryMuscles: [glutes, calves]
+    qualities: [TISSUE_TOLERANCE, RELATIVE_STRENGTH]
+    equipment: [band, bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "5-8"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [lying_leg_curl]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Kukovi ispruženi, telo u jednoj liniji
+      - Spuštaj se što sporije, traka pomaže tek na kraju
+      - Ruke hvataju pod, guraj se nazad
+    mistakes:
+      - Savijanje u kuku (pretvara se u pregib)
+      - Prebrz pad
+      - Previše ponavljanja prvi put (jak DOMS)
+    why: Ekscentrična hamstring snaga, najdirektnija zaštita kolena; ulazi od nedelje 5 umesto leg curl-a (dokument 07 sesija C).
+
+  - id: hip_hinge_drill
+    name: Hip hinge drill
+    nameSr: Hip hinge drill (sa štapom)
+    pattern: HINGE
+    primaryMuscles: [hamstrings, glutes]
+    secondaryMuscles: [erectors]
+    qualities: [MOBILITY, SKILL]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    drill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [romanian_deadlift]
+    aclClassification: SAFE
+    cues:
+      - Štap dodiruje glavu, torakalni deo i sakrum celo vreme
+      - Guraj kukove nazad dok hamstring ne zategne
+      - Tempo 5 s u mobility setu
+    mistakes:
+      - Gubitak kontakta štapa sa glavom (savijanje leđa)
+      - Kolena se savijaju previše
+    why: Uči obrazac pre RDL-a; isti test kao u proceni (05 §3.3), warmup i mobility set kao RDL bez tega tempo 5 s.
+
+  - id: active_straight_leg_raise
+    name: Active straight-leg raise
+    nameSr: Aktivno podizanje ispružene noge
+    pattern: HINGE
+    primaryMuscles: [hip_flexors, hamstrings]
+    secondaryMuscles: [core]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Donja noga pritisnuta u pod
+      - Podigni ispruženu nogu koliko ide bez savijanja kolena
+      - 2 s gore, 2 s dole
+    mistakes:
+      - Koleno se savija
+      - Donja leđa se odižu
+      - Zamah
+    why: Aktivna mobilnost hamstringsa (kontrola kroz opseg, ne pasivno istezanje); mobility set (07 §3.4).
+
+  - id: hamstring_stretch
+    name: Hamstring stretch
+    nameSr: Istezanje hamstringsa (noga na klupi)
+    pattern: HINGE
+    primaryMuscles: [hamstrings]
+    secondaryMuscles: [calves]
+    qualities: [MOBILITY]
+    equipment: [bench, bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "45s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Noga na klupi, koleno pravo ali ne zaključano
+      - Nagni se iz kuka, leđa ravna
+      - 45 s, bez pumpanja
+    mistakes:
+      - Savijanje leđa umesto pregiba u kuku
+      - Forsiranje do bola
+    why: Pasivni opseg posle RDL-a; cooldown (07 §3.2).
+
+  # ---------------------------------------------------------------- HORIZONTAL_PUSH (10b §3.4)
+  - id: bench_press
+    name: Bench press
+    nameSr: Bench press
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [lats, upper_back]
+    qualities: [MAX_STRENGTH, HYPERTROPHY]
+    equipment: [barbell, bench, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [db_bench_press, push_up]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Lopatice stisnute i dole, stopala čvrsto u pod
+      - Šipka dodirne donji deo grudi
+      - Laktovi pod ~45°, ne 90°
+    mistakes:
+      - Laktovi previše otvoreni
+      - Gubitak retrakcije lopatica na vrhu
+      - Odskok od grudi
+    why: Glavni horizontalni push, apsolutna snaga gornjeg dela; podrazumevana vežba u proceni.
+
+  - id: db_bench_press
+    name: Dumbbell bench press
+    nameSr: Bench press sa bučicama
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [dumbbell, bench]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [push_up]
+    progressions: [bench_press]
+    aclClassification: SAFE
+    cues:
+      - Bučice u liniji sa donjim delom grudi
+      - Kontrolisano do pune dubine
+      - Gore bez sudaranja bučica
+    mistakes:
+      - Laktovi previše otvoreni
+      - Nesimetričan put bučica
+      - Skraćen opseg gore
+    why: Supstitucija za bench kad je klupa sa šipkom zauzeta ili je potreban veći opseg bez spotera.
+
+  - id: incline_db_press
+    name: Incline dumbbell press
+    nameSr: Kosi potisak bučicama
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest_upper, front_delts, triceps]
+    secondaryMuscles: [chest]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, bench]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [incline_push_up]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Klupa na 30°, ne više
+      - Lopatice dole i nazad
+      - Dole dok laktovi ne prođu klupu
+    mistakes:
+      - Klupa previsoka (postaje press ramena)
+      - Gubitak retrakcije
+      - Poluopseg
+    why: Gornji deo grudi, estetski prioritet (dokument 01 §4.7); drugi push u nedelji bez teške šipke.
+
+  - id: push_up
+    name: Push-up
+    nameSr: Sklek
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "8-15"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [incline_push_up]
+    progressions: [feet_elevated_push_up, dip]
+    aclClassification: SAFE
+    cues:
+      - Telo pravo od pete do glave, karlica podvučena
+      - Grudi 5 cm od poda
+      - Tempo 1-0-1, laktovi pod 45°
+    mistakes:
+      - Kukovi padaju ili se dižu
+      - Glava klizi napred
+      - Poluopseg
+    why: Relativna snaga pusha bez opreme; test iz procene (05 §3.5) i alternativa dip progresiji u sesiji C.
+
+  - id: incline_push_up
+    name: Incline push-up
+    nameSr: Sklek sa rukama na povišenju
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH]
+    equipment: [bodyweight, bench]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "10-15"
+    progressionType: double_progression
+    stepMode: none
+    regressions: []
+    progressions: [push_up]
+    aclClassification: SAFE
+    cues:
+      - Ruke na klupi ili šipci u racku
+      - Ista linija tela kao u sklek-u
+      - Spusti povišenje kad odradiš 3 × 15
+    mistakes:
+      - Kukovi tonu
+      - Ruke previše široko
+    why: Ulaz u push-up progresiju kad je push-up < 10 (05 §4.6).
+
+  - id: feet_elevated_push_up
+    name: Feet-elevated push-up
+    nameSr: Sklek sa stopalima na povišenju
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest_upper, front_delts, triceps]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [bodyweight, bench]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [push_up]
+    progressions: [dip]
+    aclClassification: SAFE
+    cues:
+      - Stopala na klupi, telo i dalje pravo
+      - Grudi do poda, ne čelo
+    mistakes:
+      - Kukovi padaju
+      - Glava ide napred jer je teže
+    why: Sledeći korak u push-up progresiji sa više gornjih grudi; most ka dip-u.
+
+  - id: dip_support_hold
+    name: Dip support hold
+    nameSr: Držanje na paralelama (support hold)
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [triceps, chest, front_delts]
+    secondaryMuscles: [core, lats]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [dip_station]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "20s"
+    progressionType: skill_level
+    stepMode: none
+    regressions: []
+    progressions: [band_assisted_dip]
+    aclClassification: SAFE
+    cues:
+      - Ruke ispružene, ramena dole i nazad, ne u uši
+      - Drži 20–30 s mirno
+      - Silazak nogama na pod, ne skok
+    mistakes:
+      - Ramena podignuta ka ušima
+      - Ljuljanje
+    why: Prvi nivo dip lestvice; tolerancija ramena na opterećenje u paralelama pre samog dip-a.
+
+  - id: band_assisted_dip
+    name: Band-assisted dip
+    nameSr: Dip sa asistencijom trake
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [dip_station, band]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "6-10"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [dip_support_hold]
+    progressions: [dip]
+    aclClassification: SAFE
+    cues:
+      - Spusti se dok rame ne bude u visini lakta
+      - Trup blago napred, laktovi nazad ne napolje
+      - Gore bez zaključavanja laktova
+    mistakes:
+      - Predubok spust uz bol u ramenu
+      - Laktovi lete napolje
+      - Traka radi ceo posao
+    why: Gradi opseg i kontrolu dip-a sa smanjenim opterećenjem; nivo 2 dip lestvice.
+
+  - id: dip
+    name: Dip
+    nameSr: Dip (propadanje na paralelama)
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY, SKILL]
+    equipment: [dip_station]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5-10"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [band_assisted_dip]
+    progressions: [weighted_dip]
+    aclClassification: SAFE
+    cues:
+      - Dubina do ramena u nivou lakta, ne dublje ako rame javlja
+      - Kontrolisano dole 2 s
+      - Stani na RIR 2
+    mistakes:
+      - Skraćen opseg
+      - Ljuljanje nogama
+      - Ramena u ušima na vrhu
+    why: Relativna snaga pusha, triceps i donji deo grudi; sesija C od nedelje 5 (dokument 07 §5).
+
+  - id: weighted_dip
+    name: Weighted dip
+    nameSr: Dip sa dodatnim opterećenjem
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [MAX_STRENGTH, RELATIVE_STRENGTH]
+    equipment: [dip_station]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [dip]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Isti opseg kao bez tega ili ne dodaj
+      - Pojas visi mirno pre starta
+    mistakes:
+      - Skraćivanje opsega kad se doda teg
+      - Zamah tegom
+    why: Maksimalna snaga u kalisteničkom obrascu kad je 3 × 10 strogih dip-ova dostignuto.
+  # ---------------------------------------------------------------- VERTICAL_PUSH (10c §3.5)
+  - id: overhead_press
+    name: Overhead press
+    nameSr: Potisak iznad glave
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, side_delts, triceps]
+    secondaryMuscles: [upper_back, core]
+    qualities: [MAX_STRENGTH, HYPERTROPHY]
+    equipment: [barbell, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [landmine_press]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Rebra dole, gluteus stisnut, kolena mirna
+      - Šipka ide pravo gore, glava se pomeri nazad pa napred pod šipku
+      - Završi sa šipkom iznad ušiju
+    mistakes:
+      - Izvijanje leđa
+      - Pomoć nogama (postaje push press)
+      - Šipka ispred glave
+    why: Vertikalni push, ramena za estetiku i snagu iznad glave; glavna vežba sesije B. Strogi press bez push-press i jerk dok JUMP nije otključan.
+
+  - id: landmine_press
+    name: Landmine press
+    nameSr: Landmine potisak
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, chest_upper, triceps]
+    secondaryMuscles: [core, side_delts]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [landmine, barbell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [pike_push_up]
+    progressions: [overhead_press]
+    aclClassification: SAFE
+    cues:
+      - Guraj napred-gore po luku šipke
+      - Rebra dole, ne izvijaj se
+      - Polukleče ako trup beži
+    mistakes:
+      - Izvijanje da bi se šipka podigla
+      - Rame u uhu na vrhu
+    why: Vertikalni push kad je rame LIMITED (05 §4.4); putanja pod uglom traži manju fleksiju ramena od strogog OHP-a.
+
+  - id: pike_push_up
+    name: Pike push-up
+    nameSr: Pike sklek
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, triceps]
+    secondaryMuscles: [chest_upper, upper_back]
+    qualities: [RELATIVE_STRENGTH, SKILL]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "6-10"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [push_up]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Kukovi visoko, telo u obrnutom V
+      - Glava ide ka podu ispred ruku
+      - Guraj se nazad u pike, ne napred
+    mistakes:
+      - Kukovi padaju pa postane sklek
+      - Laktovi napolje
+    why: Vertikalni push bez opreme; supstitucija za OHP kad nema šipke, i ulaz u kasniji handstand rad (nije u V1).
+
+  - id: lateral_raise
+    name: Lateral raise
+    nameSr: Bočno podizanje bučica
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [side_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, cable]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Laktovi vode, ruke blago savijene
+      - Do visine ramena, ne više
+      - 2 s dole
+    mistakes:
+      - Zamah trupom
+      - Ramena ka ušima
+      - Previsoka težina pa trapezius preuzima
+    why: Lateralni deltoid, estetski prioritet za širinu ramena (dokument 01 §4.7); izolacija dodeljena VERTICAL_PUSH patternu.
+
+  - id: wall_slide
+    name: Wall slide
+    nameSr: Klizanje ruku uz zid
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [upper_back, rear_delts]
+    secondaryMuscles: [front_delts]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Leđa, laktovi i zglobovi uz zid
+      - Klizi gore koliko ide bez odvajanja donjih leđa
+      - Lopatice dole na kraju
+    mistakes:
+      - Donja leđa se odvajaju od zida
+      - Laktovi napred
+    why: Fleksija ramena pod kontrolom, ista pozicija kao test u proceni (05 §3.3); mobility set.
+
+  - id: arm_circles
+    name: Arm circles
+    nameSr: Kruženje rukama
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, side_delts, rear_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Mali krugovi pa veliki, napred i nazad
+      - Ruke ispružene, trup miran
+    mistakes:
+      - Trzaji
+      - Previše brzo
+    why: Opšte zagrevanje ramena pre pusha i pulla; warmup (07 §3.1).
+
+  # ---------------------------------------------------------------- HORIZONTAL_PULL (10c §3.6)
+  - id: seated_cable_row
+    name: Seated cable row
+    nameSr: Sedeće veslanje na kablu
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [upper_back, lats]
+    secondaryMuscles: [biceps, rear_delts, forearms]
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "10-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Trup miran pod ~90°, vuku laktovi ne ruke
+      - Lopatice se skupe na kraju
+      - Kontrolisano napred, dozvoli protrakciju
+    mistakes:
+      - Ljuljanje trupom
+      - Ramena se vuku napred na kraju
+      - Trzaj
+    why: Horizontalni pull, gornja leđa i držanje, balans za bench (sesija A).
+
+  - id: one_arm_db_row
+    name: One-arm dumbbell row
+    nameSr: Jednoručno veslanje bučicom
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [lats, upper_back]
+    secondaryMuscles: [biceps, rear_delts, core, obliques]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, bench]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "10-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [chest_supported_row]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Ruka na klupi, leđa ravna
+      - Lakat ide ka kuku, ne napolje
+      - Trup ne rotira, to je anti-rotacija
+    mistakes:
+      - Rotacija trupa da bi se bučica podigla
+      - Kratak opseg dole
+      - Trzaj
+    why: Horizontalni pull unilateralno, latisimus, anti-rotacija trupa (sesija B).
+
+  - id: chest_supported_row
+    name: Chest-supported row
+    nameSr: Veslanje sa osloncem grudi
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [upper_back, lats, rear_delts]
+    secondaryMuscles: [biceps]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, bench, machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "10-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Grudi uz klupu celo vreme
+      - Laktovi nazad i gore, lopatice se skupe
+      - Sporo dole
+    mistakes:
+      - Odizanje grudi sa klupe
+      - Zamah
+    why: Supstitucija za bilo koji row kad su donja leđa umorna ili je potrebna striktna izolacija leđa.
+
+  - id: inverted_row
+    name: Inverted row
+    nameSr: Obrnuto veslanje (australijski zgib)
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [upper_back, lats]
+    secondaryMuscles: [biceps, rear_delts, core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [rack, barbell, bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Telo pravo kao daska, pete na podu
+      - Grudi do šipke
+      - 1 s pauza gore
+    mistakes:
+      - Kukovi padaju
+      - Poluopseg
+      - Glava ide ka šipci umesto grudi
+    why: Horizontalni pull bez sprave; supstitucija za seated row i ulaz za kalisteničku snagu leđa.
+
+  - id: face_pull
+    name: Face pull
+    nameSr: Face pull
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [rear_delts, upper_back]
+    secondaryMuscles: [side_delts]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [cable, band]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [band_pull_apart]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Kabl u visini lica, hvat kanapom
+      - Vuci ka ušima, laktovi visoko i napolje
+      - Spoljna rotacija na kraju
+    mistakes:
+      - Previsoka težina pa se vuče trupom
+      - Laktovi padaju (postaje row)
+    why: Zadnji deltoid i zdravlje ramena, estetski prioritet (sesija C).
+
+  - id: band_pull_apart
+    name: Band pull-apart
+    nameSr: Razvlačenje trake
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [rear_delts, upper_back]
+    secondaryMuscles: []
+    qualities: [MOBILITY, TISSUE_TOLERANCE]
+    equipment: [band]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    drill: true
+    defaultReps: "15"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [face_pull]
+    aclClassification: SAFE
+    cues:
+      - Ruke ispružene u visini ramena
+      - Razvuci do grudi, lopatice se skupe
+      - Kontrolisano nazad
+    mistakes:
+      - Ramena podignuta
+      - Savijeni laktovi da bude lakše
+    why: Aktivacija lopatica pre pusha i pulla; warmup i mobility set (07 §3.1, §3.4).
+
+  # ---------------------------------------------------------------- VERTICAL_PULL (10c §3.7)
+  - id: lat_pulldown
+    name: Lat pulldown
+    nameSr: Lat povlačenje
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back]
+    secondaryMuscles: [biceps, rear_delts, forearms]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [cable, machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: [active_hang, band_assisted_pull_up]
+    aclClassification: SAFE
+    cues:
+      - Trup blago nazad, grudi gore
+      - Laktovi ka rebrima, šipka do gornjih grudi
+      - Pun opseg gore, lopatice se podignu
+    mistakes:
+      - Ljuljanje trupom
+      - Hvat preširok
+      - Poluopseg gore
+    why: Vertikalni pull za širinu leđa i priprema za zgibove; podrazumevana vežba u proceni kad je < 5 zgibova (05 §3.4). Pull-up nivo 1 kad stoji u SKILL sekciji.
+
+  - id: scapular_pull_up
+    name: Scapular pull-up
+    nameSr: Skapularni zgib
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back]
+    secondaryMuscles: [forearms]
+    qualities: [SKILL, MOBILITY]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "8-10"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [active_hang]
+    progressions: [band_assisted_pull_up]
+    aclClassification: SAFE
+    cues:
+      - Iz pasivnog visa spusti lopatice, telo se podigne 5–10 cm bez savijanja laktova
+      - Pauza 1 s, pa kontrolisano nazad
+    mistakes:
+      - Savijanje laktova (postaje zgib)
+      - Zamah nogama
+    why: Uči inicijaciju zgiba iz lopatice; u warmupu kao scapular retraction na šipci (07 §3.1), u SKILL sekciji kao nivo 3. Silazak sa šipke kontrolisan, ne skok.
+
+  - id: band_assisted_pull_up
+    name: Band-assisted pull-up
+    nameSr: Zgib sa asistencijom trake
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back, biceps]
+    secondaryMuscles: [forearms, core]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [pull_up_bar, band]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5-8"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [scapular_pull_up, lat_pulldown]
+    progressions: [pull_up]
+    aclClassification: SAFE
+    cues:
+      - Pun vis dole, brada preko šipke gore
+      - Grudi ka šipci, laktovi dole
+      - Traka pomaže na dnu, ti radiš vrh
+    mistakes:
+      - Poluopseg dole
+      - Kipping
+      - Predebela traka koja radi ceo pokret
+    why: Pun opseg zgiba sa smanjenim opterećenjem; nivo 4 lestvice. Traka pod stopalom ili kolenom; silazak sa šipke nogom na pod ili kutiju.
+
+  - id: pull_up
+    name: Pull-up
+    nameSr: Zgib (pronirani hvat)
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back, biceps]
+    secondaryMuscles: [forearms, core, rear_delts]
+    qualities: [RELATIVE_STRENGTH, SKILL, HYPERTROPHY]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "3-8"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [band_assisted_pull_up]
+    progressions: [weighted_pull_up]
+    aclClassification: SAFE
+    cues:
+      - Start iz pasivnog visa, lopatice prve
+      - Brada preko šipke bez izvijanja vrata
+      - 2 s dole
+      - Stani na RIR 2
+    mistakes:
+      - Kipping
+      - Poluopseg (brada ne prelazi ili ruke se ne ispruže)
+      - Skok sa šipke
+    why: Relativna snaga i širina leđa; skill rad ide svež u sesiji B; test iz procene (05 §3.5). Kontrolisan silazak sa šipke, bez skoka (spike COM-8).
+
+  - id: chin_up
+    name: Chin-up
+    nameSr: Zgib podhvatom
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, biceps]
+    secondaryMuscles: [upper_back, forearms, core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "5-8"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [band_assisted_pull_up, lat_pulldown]
+    progressions: [weighted_pull_up]
+    aclClassification: SAFE
+    cues:
+      - Podhvat širine ramena
+      - Grudi ka šipci
+      - Puna ekstenzija laktova dole
+    mistakes:
+      - Kipping
+      - Poluopseg
+    why: Lakša varijanta zgiba (biceps više pomaže) za volumen ili kad pull-up nivo 5 traži dodatne asistirane serije; ne menja nivo lestvice.
+
+  - id: weighted_pull_up
+    name: Weighted pull-up
+    nameSr: Zgib sa dodatnim opterećenjem
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back, biceps]
+    secondaryMuscles: [forearms, core]
+    qualities: [MAX_STRENGTH, RELATIVE_STRENGTH]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [pull_up]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Pojas visi mirno, telo mirno pre starta
+      - Isti opseg kao bez tega
+      - RPE cilj [6, 7] kao glavna vežba
+    mistakes:
+      - Skraćen opseg kad se doda teg
+      - Zamah tega
+    why: Maksimalna snaga u vertikalnom pull-u kad je ≥ 15 strogih zgibova; prelazi na rpe_based (06 §4). Silazak sa šipke nogom na kutiju, ne skok.
+
+  # ---------------------------------------------------------------- HANG (10c §3.8)
+  - id: dead_hang
+    name: Dead hang
+    nameSr: Pasivni vis
+    pattern: HANG
+    primaryMuscles: [forearms, lats]
+    secondaryMuscles: [upper_back, core]
+    qualities: [TISSUE_TOLERANCE, SKILL]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: [active_hang]
+    aclClassification: SAFE
+    cues:
+      - Pun vis, ramena aktivna (ne u ušima) ali laktovi pravi
+      - Bez ljuljanja
+      - Diši, cilj 30 → 45 → 60 s
+    mistakes:
+      - Ramena potpuno pasivna u ušima
+      - Grčenje nogu
+      - Skok sa šipke
+    why: Grip, rame, dekompresija; test iz procene, cooldown i ulaz u hang progresiju (cap 60 s, 06 §6). Silazak kontrolisan, ne skok sa šipke.
+
+  - id: active_hang
+    name: Active hang
+    nameSr: Aktivni vis
+    pattern: HANG
+    primaryMuscles: [lats, upper_back, forearms]
+    secondaryMuscles: [core]
+    qualities: [SKILL, TISSUE_TOLERANCE]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "20s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: [dead_hang]
+    progressions: [scapular_pull_up]
+    aclClassification: SAFE
+    cues:
+      - Lopatice dole i nazad, vrat dug
+      - Drži 20 s bez gubitka pozicije
+      - Laktovi pravi
+    mistakes:
+      - Laktovi se savijaju
+      - Gubitak depresije lopatica pred kraj
+    why: Kontrola lopatice pod telesnom masom; controlled hang iz mobility seta (07 §3.4) i sledeći nivo posle dead hang-a.
+
+  # ---------------------------------------------------------------- CARRY (10c §3.9)
+  - id: farmer_carry
+    name: Farmer carry
+    nameSr: Farmersko nošenje
+    pattern: CARRY
+    primaryMuscles: [forearms, core, upper_back]
+    secondaryMuscles: [glutes, calves, quads]
+    qualities: [TISSUE_TOLERANCE, MAX_STRENGTH]
+    equipment: [dumbbell, kettlebell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "40m"
+    progressionType: duration_progression
+    stepMode: pair
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Ramena dole i nazad, pogled napred
+      - Kratki brzi koraci
+      - Spusti tegove kontrolisano, ne baci
+    mistakes:
+      - Naginjanje u stranu
+      - Pogrbljena ramena
+      - Okret na opterećenoj nozi
+    why: Grip, trup i tolerancija tkiva pod opterećenjem, bezbedna atletika (sesija A). Ravna podloga, okret na kraju hodanjem, ne pivotom.
+
+  - id: suitcase_carry
+    name: Suitcase carry
+    nameSr: Nošenje jednom rukom (suitcase)
+    pattern: CARRY
+    primaryMuscles: [obliques, core, forearms]
+    secondaryMuscles: [glutes, upper_back]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [dumbbell, kettlebell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "30m"
+    progressionType: duration_progression
+    stepMode: pair
+    regressions: [farmer_carry]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Trup pravo kao da nosiš dve torbe, iako nosiš jednu
+      - Slobodna ruka mirna uz telo
+      - Promena strane bez rotacije trupa
+    mistakes:
+      - Naginjanje ka tegu ili od tega
+      - Kukovi se pomeraju u stranu
+    why: Lateralna stabilnost trupa i kuka, grip (sesija B). Ravna podloga, okret hodanjem.
+
+  # ---------------------------------------------------------------- ROTATION (10c §3.10)
+  - id: cable_chop
+    name: Cable chop
+    nameSr: Kabl chop
+    pattern: ROTATION
+    primaryMuscles: [obliques, core]
+    secondaryMuscles: [lats, glutes]
+    qualities: [POWER, HYPERTROPHY]
+    equipment: [cable]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "10"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [pallof_press]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Stopala fiksirana, rotacija iz trupa i kuka, bez pivotiranja na opterećenoj nozi (spike COM-8); polukleče je najsigurnija varijanta."
+    cues:
+      - Polukleče ili širok stav, stopala ne mrdaju
+      - Vuci dijagonalno preko tela, ruke ispružene
+      - Kontrolisano nazad
+    mistakes:
+      - Rotacija kolena i stopala
+      - Trzaj rukama umesto trupom
+    why: Rotaciona snaga trupa za kasniji atletski rad; ulazi tek kad je Pallof press stabilan.
+
+  - id: landmine_rotation
+    name: Landmine rotation
+    nameSr: Landmine rotacija
+    pattern: ROTATION
+    primaryMuscles: [obliques, core]
+    secondaryMuscles: [front_delts, glutes]
+    qualities: [POWER, HYPERTROPHY]
+    equipment: [landmine, barbell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [pallof_press]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Stopala fiksirana na podu, rotacija iz kuka sa mekim kolenima; bez pivota."
+    cues:
+      - Ruke ispružene, šipka se kreće po luku
+      - Kukovi rotiraju, kolena ne kolabiraju
+      - Stopala ostaju gde jesu
+    mistakes:
+      - Rotacija na koleno
+      - Ruke rade umesto trupa
+    why: Rotacija pod opterećenjem uz fiksiranu putanju; alternativa cable chop-u.
+
+  - id: hip_90_90
+    name: 90/90 hip switch
+    nameSr: 90/90 prelazi kuka
+    pattern: ROTATION
+    primaryMuscles: [glutes, adductors, hip_flexors]
+    secondaryMuscles: [obliques]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Rotacija je iz kuka; koleno ne sme da oseti torziju. Ako levo koleno javlja pri unutrašnjoj rotaciji, smanji opseg ili izbaci prelaz i radi samo držanje. Radi se sedeći, ne stojeći."
+    cues:
+      - Sedi, obe noge pod 90°
+      - Prelaz preko kolena sporo, trup uspravan
+      - Ruke pomažu ako treba
+    mistakes:
+      - Naginjanje trupa da bi se prešlo
+      - Forsiranje kolena
+    why: Aktivna rotacija kuka, koja rasterećuje koleno u squat-u i lunge-u; mobility set (07 §3.4).
+
+  - id: thread_the_needle
+    name: Thread-the-needle
+    nameSr: Thread-the-needle (torakalna rotacija)
+    pattern: ROTATION
+    primaryMuscles: [obliques, upper_back]
+    secondaryMuscles: [rear_delts]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Četvoronoške, ruku provuci ispod tela pa otvori ka plafonu
+      - Kukovi mirni, rotira samo grudni deo
+      - Pogled prati ruku
+    mistakes:
+      - Rotacija iz lumbalnog dela
+      - Kukovi se pomeraju
+    why: Torakalna mobilnost za squat i press iznad glave; mobility set.
+
+  - id: thoracic_wall_opener
+    name: Thoracic wall opener
+    nameSr: Otvaranje grudnog koša uz zid
+    pattern: ROTATION
+    primaryMuscles: [chest, upper_back]
+    secondaryMuscles: [front_delts]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Stani bočno uz zid, ruka na zidu u visini ramena, rotiraj trup od zida
+      - Izdah, otvori grudi
+      - 8 ponavljanja po strani
+    mistakes:
+      - Rame se diže ka uhu
+      - Rotacija iz kukova
+    why: Otvaranje grudi i torakalna rotacija posle sedenja; mobility set (07 §3.4).
+
+  # ---------------------------------------------------------------- ANTI_ROTATION (10c §3.11)
+  - id: pallof_press
+    name: Pallof press
+    nameSr: Pallof press
+    pattern: ANTI_ROTATION
+    primaryMuscles: [obliques, core]
+    secondaryMuscles: [glutes, front_delts]
+    qualities: [TISSUE_TOLERANCE, SKILL]
+    equipment: [cable, band]
+    unilateral: true
+    bodyweight: false
+    skill: true
+    defaultReps: "10"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: [cable_chop]
+    aclClassification: SAFE
+    cues:
+      - Stav širine kukova, kabl sa strane, ruke ispred grudi
+      - Ispruži ruke i ne dozvoli rotaciju
+      - 2 s ispruženo, pa nazad
+    mistakes:
+      - Trup se okreće ka kablu
+      - Kukovi se pomeraju
+      - Zadržavanje daha
+    why: Anti-rotacija trupa, temelj za kasniji atletski rad (sesija B).
+
+  # ---------------------------------------------------------------- CORE (10c §3.12)
+  - id: dead_bug
+    name: Dead bug
+    nameSr: Dead bug
+    pattern: CORE
+    primaryMuscles: [core]
+    secondaryMuscles: [hip_flexors]
+    qualities: [SKILL, MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Donja leđa ceo pokret uz pod
+      - Suprotna ruka i noga se spuštaju, izdah
+      - Sporo, 8 po strani
+    mistakes:
+      - Leđa se odižu
+      - Zadržavanje daha
+      - Brzo
+    why: Kontrola trupa i disanje pod pokretom nogu; par sa Pallof press-om u sesiji B, beleži se bez progresije.
+
+  - id: tuck_l_sit
+    name: Tuck L-sit
+    nameSr: Tuck L-sit
+    pattern: CORE
+    primaryMuscles: [hip_flexors, core]
+    secondaryMuscles: [triceps, lats]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [dip_station, bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "15s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: [one_leg_l_sit]
+    aclClassification: SAFE
+    cues:
+      - Ruke ispružene, ramena dole
+      - Kolena ka grudima, stopala odignuta
+      - Drži 3 × cilj s, stani na RPE 8
+    mistakes:
+      - Ramena u ušima
+      - Laktovi savijeni
+      - Stopala dodiruju pod
+    why: Kompresija trupa i kontrola, ulaz u L-sit (sesija C); test iz procene (05 §3.5).
+
+  - id: one_leg_l_sit
+    name: One-leg L-sit
+    nameSr: L-sit sa jednom nogom
+    pattern: CORE
+    primaryMuscles: [hip_flexors, core, quads]
+    secondaryMuscles: [triceps, lats]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [dip_station, bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: true
+    defaultReps: "15s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: [tuck_l_sit]
+    progressions: [l_sit]
+    aclClassification: SAFE
+    cues:
+      - Jedna noga ispružena u visini kuka, druga u tuck-u
+      - Ramena dole, pogled napred
+      - Menjaj nogu po seriji
+    mistakes:
+      - Ispružena noga pada ispod kuka
+      - Nagib nazad
+    why: Most između tuck-a i punog L-sita; ulazi kad je tuck 30 s (dokument 11). Ispružena noga bez opterećenja, kvadriceps radi izometrijski protiv gravitacije.
+
+  - id: l_sit
+    name: L-sit
+    nameSr: L-sit
+    pattern: CORE
+    primaryMuscles: [hip_flexors, core, quads]
+    secondaryMuscles: [triceps, lats, adductors]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [dip_station, bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "15s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: [one_leg_l_sit]
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Obe noge ispružene, stopala u visini kuka ili više
+      - Ramena dole, kolena zaključana
+      - Cilj 3 × 10 s pa do 30 s
+    mistakes:
+      - Kolena savijena
+      - Noge padaju
+      - Ramena u ušima
+    why: Relativna snaga i kompresija; merljiv skill nivo za kalisteniku.
+
+  # ---------------------------------------------------------------- LOCOMOTION (10c §3.13)
+  - id: bike
+    name: Stationary bike
+    nameSr: Bicikl (stacionarni)
+    pattern: LOCOMOTION
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, calves]
+    qualities: [AEROBIC]
+    equipment: [bike]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "30min"
+    progressionType: aerobic_zone2
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Kadenca 80–90 rpm, otpor prati puls
+      - Sedište u visini kuka, koleno blago savijeno na dnu
+      - "Test pričanja: puna rečenica bez pauze"
+    mistakes:
+      - Nizak rpm sa velikim otporom (koleno)
+      - Puls iznad ceiling-a jer je lagano
+    why: Aerobna baza bez opterećenja kolena; Zone 2 u sesijama A, Z, C i opšti warmup 5 min. Najmanje opterećenje kolena (spike COM-7), preferiran modalitet za Zone 2 i aerobni test.
+
+  - id: incline_walk
+    name: Incline walk
+    nameSr: Hod na nagibu (traka)
+    pattern: LOCOMOTION
+    primaryMuscles: [glutes, calves]
+    secondaryMuscles: [hamstrings, quads]
+    qualities: [AEROBIC, TISSUE_TOLERANCE]
+    equipment: [treadmill]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "30min"
+    progressionType: aerobic_zone2
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Nagib 6–12%, brzina da puls bude u zoni
+      - Ne drži se za ručke
+      - Cela stopala, prirodan korak
+    mistakes:
+      - Držanje za ručke (lažan puls i EF)
+      - Prelazak u trčanje da bi puls porastao
+    why: Zone 2 alternativa biciklu sa više opterećenja tkiva (kost, stopalo, list), priprema za kasnije trčanje; hodanje 30 min u Sre i R. Pravolinijski hod je odmah dozvoljen (spike COM-8), trčanje nije.
+
+  - id: elliptical
+    name: Elliptical
+    nameSr: Eliptik
+    pattern: LOCOMOTION
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, calves, upper_back]
+    qualities: [AEROBIC]
+    equipment: [elliptical]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "30min"
+    progressionType: aerobic_zone2
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Uspravan trup, ruke rade
+      - Puls u zoni, ne brzina
+    mistakes:
+      - Oslanjanje na ručke celom težinom
+      - Previsok otpor sa niskom kadencom
+    why: Treća Zone 2 opcija kad su bicikl i traka zauzeti; isti puls, druga mehanika. Bez udara, koleno ne ide u punu ekstenziju pod opterećenjem.
+
+  - id: rower
+    name: Rowing ergometer
+    nameSr: Veslo (ergometar)
+    pattern: LOCOMOTION
+    primaryMuscles: [lats, upper_back, quads, glutes]
+    secondaryMuscles: [hamstrings, erectors, biceps, core]
+    qualities: [AEROBIC]
+    equipment: [rower]
+    unilateral: false
+    bodyweight: false
+    skill: true
+    defaultReps: "30min"
+    progressionType: aerobic_zone2
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Dostupan odmah (spike COM-8, LOCOMOTION), ali zaveslaj završava blizu pune ekstenzije pod silom nogu: ne zaključavati kolena na kraju drive-a, kontrolisan povratak; niži damper (3–5). Strožije od bike namerno."
+    cues:
+      - Noge → trup → ruke, pa obrnuto nazad
+      - Kolena meka na kraju zaveslaja
+      - Damper 3–5, tempo 20–24 zaveslaja/min u Zone 2
+    mistakes:
+      - Ruke vuku pre nogu
+      - Leđa se savijaju u catch-u
+      - Zaključavanje kolena
+    why: Zone 2 modalitet koji uključuje gornji deo tela; alternativa kad je aerobni test na biciklu već odrađen tog dana.
+
+  - id: calf_raise
+    name: Calf raise (pause at bottom)
+    nameSr: Podizanje na prste sa pauzom dole
+    pattern: LOCOMOTION
+    primaryMuscles: [calves]
+    secondaryMuscles: []
+    qualities: [MOBILITY, TISSUE_TOLERANCE]
+    equipment: [bodyweight, box]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    isolation: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues:
+      - Na ivici stepenika ili kutije, pauza 2 s u donjoj poziciji
+      - Gore do vrha, kontrolisano dole
+      - Koleno pravo ali ne zaključano
+    mistakes:
+      - Odskok sa dna
+      - Poluopseg gore
+    why: Dorzifleksija pod opterećenjem i tolerancija Ahilove tetive pre gate-a trčanje; mobility set (07 §3.4).
+
+  - id: sled_push
+    name: Sled push
+    nameSr: Guranje sanki
+    pattern: LOCOMOTION
+    primaryMuscles: [quads, glutes, calves]
+    secondaryMuscles: [core, front_delts]
+    qualities: [POWER, ANAEROBIC]
+    equipment: [sled]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    available: false
+    defaultReps: "20m"
+    progressionType: none
+    stepMode: kg
+    stepKg: 10
+    regressions: []
+    progressions: []
+    aclClassification: GATED
+    aclNote: "Pravolinijsko ubrzanje pod opterećenjem, koleno radi kroz punu ekstenziju pod silom pri svakom koraku; ulazi tek posle gate-a trčanje (spike COM-8) kao priprema za sprint. Oprema nije dostupna u referentnoj sali."
+    cues:
+      - Ruke ispružene, trup pod 45°
+      - Kratki jaki koraci, pete ne dodiruju pod
+      - Bez okreta sa sankama, vrati se hodom
+    mistakes:
+      - Pretežak teg pa koraci postaju čučnjevi
+      - Leđa se saviju
+    why: Koncentrična snaga i ubrzanje bez ekscentričnog udara; kandidat za makrociklus ako sala nabavi sanke.
+
+  # ---------------------------------------------------------------- JUMP i SPRINT (10c §3.14)
+  - id: pogo_hop
+    name: Pogo hop
+    nameSr: Pogo skokovi
+    pattern: JUMP
+    primaryMuscles: [calves]
+    secondaryMuscles: [quads, core]
+    qualities: [POWER, TISSUE_TOLERANCE]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "10"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [box_jump]
+    aclClassification: GATED
+    aclNote: "Doskok blizu pune ekstenzije je mehanizam nestabilnosti (spike COM-8); ulazi posle gate-a skok. Prvi nivo pliometrije: mala amplituda, bilateralno."
+    cues:
+      - Kolena skoro prava, skok iz skočnog zgloba
+      - Kontakt kratak, pete ne dodiruju
+      - Meko, tiho
+    mistakes:
+      - Skok iz kolena
+      - Tvrd doskok sa petama
+    why: Tolerancija tetive i stopala na kratke kontakte, ulaz u pliometriju.
+
+  - id: box_jump
+    name: Box jump
+    nameSr: Skok na kutiju
+    pattern: JUMP
+    primaryMuscles: [glutes, quads]
+    secondaryMuscles: [calves, hamstrings, core]
+    qualities: [POWER]
+    equipment: [box]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5"
+    progressionType: none
+    stepMode: none
+    regressions: [pogo_hop]
+    progressions: [broad_jump]
+    aclClassification: GATED
+    aclNote: "Posle gate-a skok; doskok na kutiju je mek (manja visina pada) i zato ide pre broad jump-a; silazak sa kutije hodom, nikad skokom."
+    cues:
+      - Ruke zamah, kukovi nazad pa eksplozivno
+      - Doskok tiho, kolena preko stopala, kuk savijen
+      - Siđi sa kutije hodom
+    mistakes:
+      - Previsoka kutija pa doskok u dubok čučanj
+      - Skok sa kutije dole
+      - Kolena unutra pri doskoku
+    why: Koncentrična eksplozivnost sa najmanjim ekscentričnim udarom; ulaz u snagu skoka.
+
+  - id: broad_jump
+    name: Standing broad jump
+    nameSr: Skok u dalj iz mesta
+    pattern: JUMP
+    primaryMuscles: [glutes, quads, hamstrings]
+    secondaryMuscles: [calves, core]
+    qualities: [POWER]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "3"
+    progressionType: none
+    stepMode: none
+    regressions: [box_jump]
+    progressions: []
+    aclClassification: GATED
+    aclNote: "Pun horizontalni doskok sa deceleracijom; posle gate-a skok i tek kad je box_jump stabilan; doskok zalepljen, bez ponovnog odskoka."
+    cues:
+      - Zamah rukama, kukovi nazad, izbaci napred-gore
+      - Doskok na oba stopala, zalepi se, kolena meka i preko stopala
+      - 3 skoka, pun odmor
+    mistakes:
+      - Doskok na prava kolena
+      - Kolena unutra
+      - Serijski skokovi
+    why: Test i trening horizontalne eksplozivnosti (dokument 01 §3, atletika); metrika u ponovnoj proceni (dokument 16).
+
+  - id: sprint
+    name: Sprint
+    nameSr: Sprint
+    pattern: SPRINT
+    primaryMuscles: [hamstrings, glutes, quads]
+    secondaryMuscles: [calves, hip_flexors, core]
+    qualities: [POWER, ANAEROBIC]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "20m"
+    progressionType: none
+    stepMode: none
+    regressions: [incline_walk]
+    progressions: []
+    aclClassification: GATED
+    aclNote: "Maksimalna deceleracija na kraju sprinta i trčanje pod zamorom su mehanizmi nestabilnosti; posle gate-a promena pravca i kliničke procene (spike COM-8). Pre toga pravolinijsko lagano trčanje posle gate-a trčanje, koje u V1 nema zaseban id."
+    cues:
+      - Ubrzanje postepeno do 80–90%, ne iz prvog koraka
+      - Dug prostor za usporavanje, usporavaj hodanjem
+      - Pun odmor između, nikad pod zamorom
+    mistakes:
+      - Naglo zaustavljanje
+      - Sprint na kraju treninga pod zamorom
+      - Klizava ili neravna podloga
+    why: Brzina i anaerobna snaga, poslednji korak atletike u makrociklusu.
+  # ---------------------------------------------------------------- Dopuna (10 §2.15, COM-24)
+  # Drilovi iz dokumenta 12 i supstituti iz dokumenta 09. Minimalni zapisi po dokumentu:
+  # cue-ovi i greške dolaze kad stavka uđe u plan. Tag (V1 / V1.5 / V2) je u komentaru.
+
+  # --- V1 drilovi (dokument 12) ---
+  - id: ankle_rock
+    name: Ankle rock
+    nameSr: Ljuljanje skočnog zgloba
+    pattern: SQUAT
+    primaryMuscles: [calves]
+    secondaryMuscles: []
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Dorzifleksija pre squat-a kao prve vežbe; akcent warmupa sesije A (dokument 12 §4.3). # V1
+
+  - id: ankle_car
+    name: Ankle CAR
+    nameSr: Kontrolisana rotacija skočnog zgloba (CAR)
+    pattern: SQUAT
+    primaryMuscles: [calves]
+    secondaryMuscles: []
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "5"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Spor aktivan krug zgloba kroz pun opseg; CAR uvod sesije R (dokument 12 §6.2). # V1
+
+  - id: hip_car
+    name: Hip CAR
+    nameSr: Kontrolisana rotacija kuka (CAR)
+    pattern: ROTATION
+    primaryMuscles: [glutes, hip_flexors]
+    secondaryMuscles: [adductors, core]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "5"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Bez opterećenja; rotacija iz kuka uz kontrolu kolena, koleno ne sme da oseti torziju."
+    cues: []
+    mistakes: []
+    why: Održava rotaciju kuka koja rasterećuje koleno; CAR uvod sesije R (dokument 12 §6.2). # V1
+
+  - id: shoulder_car
+    name: Shoulder CAR
+    nameSr: Kontrolisana rotacija ramena (CAR)
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, rear_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "5"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Pun aktivni krug ramena bez pomoći trupa; CAR uvod sesije R (dokument 12 §6.2). # V1
+
+  - id: hip_90_90_test
+    name: 90/90 hip rotation test
+    nameSr: Test rotacije kuka 90/90
+    pattern: ROTATION
+    primaryMuscles: [glutes, adductors]
+    secondaryMuscles: [hip_flexors]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "10s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Sedeći, bez opterećenja; rotacija iz kuka, koleno bez torzije."
+    cues: []
+    mistakes: []
+    why: Test rotacije kuka iz dokumenta 12 §3, PASS/LIMITED po strani. # V1
+
+  - id: overhead_flexion_wall
+    name: Overhead flexion wall test
+    nameSr: Test fleksije ramena uz zid
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "1"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Test fleksije ramena iz dokumenta 05 §3.3 i 12 §3; LIMITED šalje OHP na landmine. # V1
+
+  - id: deep_squat_supported
+    name: Deep squat hold (supported)
+    nameSr: Duboki čučanj sa osloncem
+    pattern: SQUAT
+    primaryMuscles: [adductors, glutes, calves]
+    secondaryMuscles: [quads]
+    qualities: [MOBILITY]
+    equipment: [bodyweight, rack]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "30s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [deep_squat_hold]
+    aclClassification: CONDITIONAL
+    aclNote: "Statična duboka fleksija bez opterećenja; kontrolisan ustanak uz oslonac."
+    cues: []
+    mistakes: []
+    why: Dubok čučanj sa disanjem i ljuljanjem kolena kad oslonac dozvoljava uspravniji trup; mobility set (dokument 12 §6). # V1
+
+  - id: rdl_dowel_tempo
+    name: RDL with dowel, 5 s tempo
+    nameSr: RDL sa štapom, tempo 5 s
+    pattern: HINGE
+    primaryMuscles: [hamstrings, glutes]
+    secondaryMuscles: [erectors]
+    qualities: [MOBILITY, SKILL]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [romanian_deadlift]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Feedback tri tačke kontakta pre nego što tegovi dođu; uslovna warmup stavka za hinge LIMITED (dokument 12 §4.4). # V1
+
+  - id: couch_stretch
+    name: Couch stretch
+    nameSr: Couch stretch
+    pattern: LUNGE
+    primaryMuscles: [hip_flexors, quads]
+    secondaryMuscles: []
+    qualities: [MOBILITY]
+    equipment: [bodyweight, bench]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "45s"
+    progressionType: none
+    stepMode: none
+    regressions: [hip_flexor_stretch]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ekstenzija kuka sa kvadricepsom pod istezanjem; mobility set R (dokument 12 §6.2). # V1
+
+  - id: pigeon
+    name: Pigeon (active)
+    nameSr: Golub (aktivno)
+    pattern: ROTATION
+    primaryMuscles: [glutes]
+    secondaryMuscles: [adductors, hip_flexors]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "45s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Bez opterećenja; ACL: bez tega na kolenu, bez dubokog pigeona sa kolenom pod telom (dokument 12 §8, §9)."
+    cues: []
+    mistakes: []
+    why: Aktivna spoljna rotacija kuka (potkolenica gura pod); mobility set R varijanta B (dokument 12 §6.2). # V1
+
+  - id: glute_bridge_hold
+    name: Glute bridge hold
+    nameSr: Držanje glute bridge-a
+    pattern: HINGE
+    primaryMuscles: [glutes]
+    secondaryMuscles: [hamstrings, core]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "15s"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: [glute_bridge]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Izometrija ekstenzije kuka posle istezanja fleksora; mobility set R varijanta B (dokument 12 §6.2). # V1
+
+  - id: cat_cow
+    name: Cat-cow
+    nameSr: Mačka–krava
+    pattern: CORE
+    primaryMuscles: [erectors, core]
+    secondaryMuscles: [upper_back]
+    qualities: [MOBILITY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Spora segmentna fleksija i ekstenzija kičme; torakalna stavka mobility seta Z varijanta B (dokument 12 §6.1). # V1
+
+  - id: thoracic_extension_bench
+    name: Thoracic extension over bench
+    nameSr: Torakalna ekstenzija preko klupe
+    pattern: ROTATION
+    primaryMuscles: [upper_back]
+    secondaryMuscles: [lats, chest]
+    qualities: [MOBILITY]
+    equipment: [bench]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ekstenzija grudnog dela kičme za press iznad glave i squat; mobility set R (dokument 12 §6.2). # V1
+
+  - id: band_external_rotation
+    name: Band external rotation
+    nameSr: Spoljna rotacija sa trakom
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [rear_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [MOBILITY, TISSUE_TOLERANCE]
+    equipment: [band]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    drill: true
+    defaultReps: "12"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Spoljna rotacija ramena pre pressa i pull-upa; uslovna warmup stavka za rame LIMITED (dokument 12 §4.4). # V1
+
+  # --- V1.5 supstituti (dokument 09 §8) ---
+  - id: safety_bar_squat
+    name: Safety-bar squat
+    nameSr: Čučanj sa safety šipkom
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [upper_back, core, adductors]
+    qualities: [MAX_STRENGTH, HYPERTROPHY]
+    equipment: [barbell, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 5
+    regressions: [goblet_squat]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Isto pravilo kao back_squat: dubina slobodna, kontrolisana završna ekstenzija, bez odskoka."
+    cues: []
+    mistakes: []
+    why: Puna supstitucija za back squat (isti obrazac i kvalitet, šipka skalira) kad rame ili rack ne dozvoljavaju šipku na leđima (dokument 09 §8). # V1.5
+
+  - id: spanish_squat
+    name: Spanish squat / wall-sit isometric
+    nameSr: Španski čučanj / izometrija uz zid
+    pattern: SQUAT
+    primaryMuscles: [quads]
+    secondaryMuscles: [glutes]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [band, bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Izometrija na ≥ 60° fleksije, bez pokreta kroz završnu ekstenziju."
+    cues: []
+    mistakes: []
+    why: Tolerancija prednjeg kolena bez pokreta; supstitut za step-down kod bola prednjeg kolena (dokument 09 §8). # V1.5
+
+  - id: single_leg_leg_press
+    name: Single-leg leg press
+    nameSr: Jednonožni leg press
+    pattern: SQUAT
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, adductors]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [machine]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [leg_press]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Kao leg_press: bez zaključavanja kolena, bez odskoka; jednonožno bez balansa."
+    cues: []
+    mistakes: []
+    why: Unilateralno bez balansa; supstitut za split squat i aproksimacija LSI u ponovnoj proceni (dokument 05 §7, 09 §8). # V1.5
+
+  - id: step_up
+    name: Step-up
+    nameSr: Step-up
+    pattern: LUNGE
+    primaryMuscles: [quads, glutes]
+    secondaryMuscles: [hamstrings, calves]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [box, dumbbell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [split_squat]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Koncentrično; kontrola završne ekstenzije kolena na vrhu, bez zaključavanja."
+    cues: []
+    mistakes: []
+    why: Delimičan supstitut za split squat, kutija 30 cm (dokument 09 §8). # V1.5
+
+  - id: single_leg_balance_reach
+    name: Single-leg balance + reach
+    nameSr: Jednonožni balans sa dohvatom
+    pattern: LUNGE
+    primaryMuscles: [glutes]
+    secondaryMuscles: [calves, core]
+    qualities: [SKILL, MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Kontrola kolena bez opterećenja; supstitut u nuždi za step-down (dokument 09 §8). # V1.5
+
+  - id: db_rdl
+    name: Dumbbell RDL
+    nameSr: Rumunsko mrtvo dizanje bučicama
+    pattern: HINGE
+    primaryMuscles: [hamstrings, glutes]
+    secondaryMuscles: [erectors, forearms]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [dumbbell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [hip_hinge_drill]
+    progressions: [romanian_deadlift]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Puna supstitucija za RDL, bučice su uvek slobodne (dokument 09 §8). # V1.5
+
+  - id: single_leg_rdl
+    name: Single-leg RDL (supported)
+    nameSr: Jednonožni RDL sa osloncem
+    pattern: HINGE
+    primaryMuscles: [hamstrings, glutes]
+    secondaryMuscles: [core, erectors]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [dumbbell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [db_rdl]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Delimičan supstitut za RDL, balans ograničava težinu (dokument 09 §8). # V1.5
+
+  - id: back_extension_45
+    name: 45° back extension
+    nameSr: Ekstenzija leđa na 45°
+    pattern: HINGE
+    primaryMuscles: [glutes, hamstrings]
+    secondaryMuscles: [erectors]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "10-15"
+    progressionType: double_progression
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Hinge bez opterećenja kičme; delimičan supstitut za RDL i hip thrust (dokument 09 §8). # V1.5
+
+  - id: single_leg_hip_thrust
+    name: Single-leg hip thrust
+    nameSr: Jednonožni hip thrust
+    pattern: HINGE
+    primaryMuscles: [glutes]
+    secondaryMuscles: [hamstrings, core]
+    qualities: [HYPERTROPHY]
+    equipment: [bench, bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [glute_bridge]
+    progressions: [hip_thrust]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Unilateralni gluteus sa manjom težinom; delimičan supstitut za hip thrust (dokument 09 §8). # V1.5
+
+  - id: seated_leg_curl
+    name: Seated leg curl
+    nameSr: Sedeći pregib nogu
+    pattern: HINGE
+    primaryMuscles: [hamstrings]
+    secondaryMuscles: [calves]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ista izolacija hamstringa, drugi ugao kuka; puna supstitucija za lying leg curl (dokument 09 §8). # V1.5
+
+  - id: slider_leg_curl
+    name: Slider / ball leg curl
+    nameSr: Pregib nogu sa kliznom podlogom ili loptom
+    pattern: HINGE
+    primaryMuscles: [hamstrings]
+    secondaryMuscles: [glutes, core]
+    qualities: [HYPERTROPHY, TISSUE_TOLERANCE]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [glute_bridge]
+    progressions: [nordic_curl_regression]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Hamstring sa telesnom masom, ponavljanja i tempo; delimičan supstitut za leg curl (dokument 09 §8). # V1.5
+
+  - id: kettlebell_swing
+    name: Kettlebell swing
+    nameSr: Zamah girjom
+    pattern: HINGE
+    primaryMuscles: [glutes, hamstrings]
+    secondaryMuscles: [erectors, core, forearms]
+    qualities: [POWER, TISSUE_TOLERANCE]
+    equipment: [kettlebell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [romanian_deadlift]
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Balistički hinge bez doskoka; ostaje dozvoljen dok nema doskoka ni promene pravca (dokument 08 §4.3, pretpostavka)."
+    cues: []
+    mistakes: []
+    why: Bezbedna atletika kad je gate skok zatvoren (dokument 08 §4.3); balistički hinge bez doskoka. # V1.5
+
+  - id: machine_chest_press
+    name: Machine chest press
+    nameSr: Potisak sa grudi na spravi
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps]
+    secondaryMuscles: [front_delts]
+    qualities: [HYPERTROPHY]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: [bench_press]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Fiksna putanja, dobra kod bola u ramenu; delimičan supstitut za bench i incline press (dokument 09 §8). # V1.5
+
+  - id: floor_press
+    name: Floor press
+    nameSr: Potisak s poda
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps]
+    secondaryMuscles: [front_delts]
+    qualities: [MAX_STRENGTH]
+    equipment: [barbell, dumbbell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6-8"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: []
+    progressions: [bench_press]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Skraćen ROM štedi rame; delimičan supstitut za bench (dokument 09 §8). # V1.5
+
+  - id: incline_barbell_press
+    name: Incline barbell press
+    nameSr: Kosi potisak šipkom
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest_upper, front_delts, triceps]
+    secondaryMuscles: [chest]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [barbell, bench, rack]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8"
+    progressionType: rpe_based
+    stepMode: kg
+    stepKg: 2.5
+    regressions: [incline_db_press]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti ugao i kvalitet kao incline DB press, šipka skalira; puna supstitucija (dokument 09 §8). # V1.5
+
+  - id: close_grip_db_bench
+    name: Close-grip DB bench
+    nameSr: Bench uskim hvatom bučicama
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [triceps, chest]
+    secondaryMuscles: [front_delts]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, bench]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Triceps i grudi, skalira težinom; delimičan supstitut za dip progresiju (dokument 09 §8). # V1.5
+
+  - id: weighted_push_up
+    name: Weighted push-up
+    nameSr: Sklek sa opterećenjem
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: kg
+    stepKg: 5
+    regressions: [push_up]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Push-up nivo 4 (dokument 11 §6) i supstitut u nuždi za bench (dokument 09 §8); ploča +5 kg korak. # V1.5
+
+  - id: deficit_push_up
+    name: Deficit push-up
+    nameSr: Sklek sa deficitom
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [RELATIVE_STRENGTH]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [push_up]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Push-up nivo 4 varijanta sa rukama na 10 cm (dokument 11 §6); jedna varijanta po bloku. # V2
+
+  - id: assisted_dip_machine
+    name: Assisted dip (machine)
+    nameSr: Asistirani dip na mašini
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps, front_delts]
+    secondaryMuscles: [core]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "6-10"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [dip_support_hold]
+    progressions: [dip]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti pokret kao band-assisted dip, asistencija merljiva u kg; puna supstitucija na dip nivou 2 (dokument 09 §8, 11 §3). # V1.5
+
+  - id: medicine_ball_chest_pass
+    name: Medicine ball chest pass (standing)
+    nameSr: Bacanje medicinke sa grudi (stojeći)
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [chest, triceps]
+    secondaryMuscles: [front_delts, core]
+    qualities: [POWER]
+    equipment: [medicine_ball]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "6"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: CONDITIONAL
+    aclNote: "Stojeći, bez skoka i bez koraka u bacanje (dokument 08 §4.3, pretpostavka)."
+    cues: []
+    mistakes: []
+    why: Bezbedna atletika gornjeg dela kad je gate skok zatvoren (dokument 08 §4.3). # V1.5
+
+  - id: triceps_pushdown
+    name: Cable triceps pushdown
+    nameSr: Triceps potisak na kablu
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [triceps]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "10-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Samo triceps; supstitut u nuždi za dip kad rame boli i na push-upu (dokument 09 §8). # V1.5 isolation
+
+  - id: seated_db_shoulder_press
+    name: Seated DB shoulder press
+    nameSr: Sedeći potisak bučicama iznad glave
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, side_delts, triceps]
+    secondaryMuscles: [upper_back]
+    qualities: [HYPERTROPHY, MAX_STRENGTH]
+    equipment: [dumbbell, bench]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-10"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: [landmine_press]
+    progressions: [overhead_press]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti obrazac kao OHP, slobodan ugao; puna supstitucija (dokument 09 §8). # V1.5
+
+  - id: machine_shoulder_press
+    name: Machine shoulder press
+    nameSr: Potisak ramena na spravi
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [front_delts, side_delts, triceps]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: [overhead_press]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Fiksna putanja; delimičan supstitut za OHP (dokument 09 §8). # V1.5
+
+  - id: cable_lateral_raise
+    name: Cable lateral raise
+    nameSr: Bočno podizanje na kablu
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [side_delts]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ravnomernija tenzija; puna supstitucija za lateral raise (dokument 09 §8). # V1.5 isolation
+
+  - id: machine_lateral_raise
+    name: Machine lateral raise
+    nameSr: Bočno podizanje na spravi
+    pattern: VERTICAL_PUSH
+    primaryMuscles: [side_delts]
+    secondaryMuscles: []
+    qualities: [HYPERTROPHY]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Puna supstitucija za lateral raise na spravi (dokument 09 §8). # V1.5 isolation
+
+  - id: rear_delt_fly
+    name: Rear delt fly
+    nameSr: Zadnji deltoid (fly)
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [rear_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [HYPERTROPHY]
+    equipment: [dumbbell, machine]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pair
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Zadnji deltoid bez spoljne rotacije; delimičan supstitut za face pull (dokument 09 §8). # V1.5 isolation
+
+  - id: cable_external_rotation
+    name: Cable external rotation
+    nameSr: Spoljna rotacija na kablu
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [rear_delts]
+    secondaryMuscles: [upper_back]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [cable]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: [band_external_rotation]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Rotatori bez zadnjeg deltoida; delimičan supstitut za face pull (dokument 09 §8). # V1.5 isolation
+
+  - id: single_arm_cable_row
+    name: Single-arm cable row
+    nameSr: Jednoručno veslanje na kablu
+    pattern: HORIZONTAL_PULL
+    primaryMuscles: [lats, upper_back]
+    secondaryMuscles: [biceps, core]
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "10-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Konstantna tenzija; puna supstitucija za one-arm DB row (dokument 09 §8). # V1.5
+
+  - id: assisted_pull_up_machine
+    name: Assisted pull-up (machine)
+    nameSr: Asistirani zgib na mašini
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats, upper_back, biceps]
+    secondaryMuscles: [forearms]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [machine]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "5-8"
+    progressionType: skill_level
+    stepMode: none
+    regressions: [lat_pulldown]
+    progressions: [pull_up]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti pokret kao zgib sa asistencijom u kg; puna supstitucija za lat pulldown i pull-up progresiju (dokument 09 §8). # V1.5
+
+  - id: single_arm_cable_pulldown
+    name: Single-arm cable pulldown
+    nameSr: Jednoručno lat povlačenje na kablu
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats]
+    secondaryMuscles: [biceps, upper_back]
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti obrazac unilateralno; puna supstitucija za lat pulldown (dokument 09 §8). # V1.5
+
+  - id: straight_arm_pulldown
+    name: Straight-arm pulldown
+    nameSr: Povlačenje ispruženim rukama
+    pattern: VERTICAL_PULL
+    primaryMuscles: [lats]
+    secondaryMuscles: [triceps, core]
+    qualities: [HYPERTROPHY]
+    equipment: [cable]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    isolation: true
+    defaultReps: "12-15"
+    progressionType: double_progression
+    stepMode: pin
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Lat bez fleksije lakta, kod bola u laktu; delimičan supstitut za lat pulldown (dokument 09 §8). # V1.5 isolation
+
+  - id: neutral_grip_hang
+    name: Neutral-grip hang
+    nameSr: Vis neutralnim hvatom
+    pattern: HANG
+    primaryMuscles: [forearms, lats]
+    secondaryMuscles: [upper_back]
+    qualities: [TISSUE_TOLERANCE, SKILL]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: [active_hang]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isti vis, štedi rame; puna supstitucija za dead hang (dokument 09 §8). # V1.5
+
+  - id: single_arm_supported_hang
+    name: Single-arm supported hang
+    nameSr: Vis jednom rukom sa osloncem
+    pattern: HANG
+    primaryMuscles: [forearms, lats]
+    secondaryMuscles: [upper_back, core]
+    qualities: [SKILL, TISSUE_TOLERANCE]
+    equipment: [pull_up_bar, band]
+    unilateral: true
+    bodyweight: true
+    skill: true
+    defaultReps: "15s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: [active_hang]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Hang nivo 5 (dokument 11 §4), u V1 samo kao sledeći korak bez rada; jedna ruka na šipci, druga na traci. # V2
+
+  - id: ring_support
+    name: Ring support hold
+    nameSr: Držanje na ringovima
+    pattern: HORIZONTAL_PUSH
+    primaryMuscles: [triceps, front_delts]
+    secondaryMuscles: [chest, core]
+    qualities: [SKILL]
+    equipment: [rings]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    available: false
+    defaultReps: "20s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: [dip_support_hold]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ringovi nisu dostupni u referentnoj sali (dokument 11 §1); ostaje u biblioteci sa available false i ne programira se. # V2
+
+  - id: trap_bar_carry
+    name: Trap-bar carry
+    nameSr: Nošenje trap šipke
+    pattern: CARRY
+    primaryMuscles: [forearms, core, upper_back]
+    secondaryMuscles: [glutes, calves]
+    qualities: [TISSUE_TOLERANCE, MAX_STRENGTH]
+    equipment: [trap_bar]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "40m"
+    progressionType: duration_progression
+    stepMode: kg
+    stepKg: 5
+    regressions: [farmer_carry]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Isto opterećenje kao farmer carry, drugi hvat; puna supstitucija (dokument 09 §8). # V1.5
+
+  - id: front_rack_carry
+    name: Front-rack carry
+    nameSr: Nošenje u prednjem racku
+    pattern: CARRY
+    primaryMuscles: [core, upper_back]
+    secondaryMuscles: [front_delts, glutes]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [kettlebell, dumbbell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "30m"
+    progressionType: duration_progression
+    stepMode: pair
+    regressions: [farmer_carry]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Nosač atletike od nedelje 9 kad je gate skok zatvoren (dokument 08 §4.3); ravna podloga. # V1.5
+
+  - id: farmer_hold
+    name: Farmer hold (static)
+    nameSr: Farmersko držanje (statično)
+    pattern: CARRY
+    primaryMuscles: [forearms, core]
+    secondaryMuscles: [upper_back]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [dumbbell, kettlebell]
+    unilateral: false
+    bodyweight: false
+    skill: false
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: pair
+    regressions: []
+    progressions: [farmer_carry]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Grip i trup bez hoda, kad hod boli; delimičan supstitut za farmer carry (dokument 09 §8). # V1.5
+
+  - id: suitcase_hold
+    name: Suitcase hold (static)
+    nameSr: Držanje jednom rukom (statično)
+    pattern: CARRY
+    primaryMuscles: [obliques, core, forearms]
+    secondaryMuscles: [glutes]
+    qualities: [TISSUE_TOLERANCE]
+    equipment: [dumbbell, kettlebell]
+    unilateral: true
+    bodyweight: false
+    skill: false
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: pair
+    regressions: []
+    progressions: [suitcase_carry]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Lateralni trup bez hoda, kad hod boli; delimičan supstitut za suitcase carry (dokument 09 §8). # V1.5
+
+  - id: bird_dog
+    name: Bird dog
+    nameSr: Bird dog
+    pattern: ANTI_ROTATION
+    primaryMuscles: [core, glutes]
+    secondaryMuscles: [erectors]
+    qualities: [SKILL, MOBILITY]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    drill: true
+    defaultReps: "8"
+    progressionType: none
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Anti-rotacija bez opterećenja, tempo 3 s; delimičan supstitut za Pallof press (dokument 09 §8). # V1.5
+
+  - id: side_plank
+    name: Side plank
+    nameSr: Bočni plank
+    pattern: ANTI_ROTATION
+    primaryMuscles: [obliques, core]
+    secondaryMuscles: [glutes]
+    qualities: [TISSUE_TOLERANCE, SKILL]
+    equipment: [bodyweight]
+    unilateral: true
+    bodyweight: true
+    skill: false
+    defaultReps: "30s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Anti-lateralna fleksija; delimičan supstitut za Pallof press i suitcase carry (dokument 09 §8). # V1.5
+
+  - id: hollow_body_hold
+    name: Hollow body hold
+    nameSr: Hollow body držanje
+    pattern: CORE
+    primaryMuscles: [core, hip_flexors]
+    secondaryMuscles: []
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [bodyweight]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "20s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: [tuck_l_sit]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Ista kompresija na podu; delimičan supstitut za tuck L-sit (dokument 09 §8). # V1.5
+
+  - id: hanging_knee_raise
+    name: Hanging knee raise
+    nameSr: Podizanje kolena u visu
+    pattern: CORE
+    primaryMuscles: [hip_flexors, core]
+    secondaryMuscles: [forearms, lats]
+    qualities: [RELATIVE_STRENGTH, HYPERTROPHY]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: false
+    defaultReps: "8-12"
+    progressionType: double_progression
+    stepMode: none
+    regressions: [dead_bug]
+    progressions: []
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: CORE stavka Bloka 2 u sesiji B, zamena za dead bug od nedelje 8 (dokument 08 §4.1). # V1.5
+
+  - id: hanging_knee_raise_hold
+    name: Hanging knee raise hold
+    nameSr: Držanje podignutih kolena u visu
+    pattern: CORE
+    primaryMuscles: [hip_flexors, core]
+    secondaryMuscles: [forearms, lats]
+    qualities: [SKILL, RELATIVE_STRENGTH]
+    equipment: [pull_up_bar]
+    unilateral: false
+    bodyweight: true
+    skill: true
+    defaultReps: "15s"
+    progressionType: duration_progression
+    stepMode: none
+    regressions: []
+    progressions: [hanging_knee_raise]
+    aclClassification: SAFE
+    cues: []
+    mistakes: []
+    why: Kompresija u visu bez opterećenja zgloba šake; delimičan supstitut za tuck L-sit (dokument 09 §8). # V1.5

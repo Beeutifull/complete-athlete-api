@@ -1,8 +1,17 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/domain" },
-    { "path": "packages/engine" },
-    { "path": "apps/api" }
+    {
+      "path": "packages/domain"
+    },
+    {
+      "path": "packages/engine"
+    },
+    {
+      "path": "packages/seed"
+    },
+    {
+      "path": "apps/api"
+    }
   ]
 }

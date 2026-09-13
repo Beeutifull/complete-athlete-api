@@ -42,6 +42,8 @@ jobs:
       - name: JSON Schema is up to date (regenerate and diff)
         run: pnpm schema:check
 
+      - name: Seed files parse and validate against the domain schemas
+        run: pnpm seed:validate
+
       # Added by later tickets:
-      # - pnpm seed:validate   (COM-44)
       # - docker build         (COM-28)
