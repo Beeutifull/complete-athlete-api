@@ -12,12 +12,13 @@ This repository holds the HTTP API, the shared domain types, and the **training 
 apps/api            Fastify HTTP API (REST + OpenAPI), PostgreSQL via Drizzle
 packages/engine     pure functions: calibration, RPE-based and double progression, readiness, session resolution
 packages/domain     zod schemas + TypeScript types shared by API, seed files and the mobile app
+packages/seed       YAML seed → validated domain objects; `pnpm seed:validate` (CI) and `pnpm seed:load`
 seed/               exercises, skill ladders and program templates as YAML, validated in CI
 schema/             JSON Schema generated from the domain package (plan format)
 docs/adr/           Architecture Decision Records: why things are the way they are
 ```
 
-Dependency direction is strict: `api → engine → domain`. The two packages have no dependency on Node, Fastify or the database, so the same engine runs on the server and inside the React Native app for offline workouts.
+Dependency direction is strict: `api → engine → domain` and `api → seed → domain`. The two packages have no dependency on Node, Fastify or the database, so the same engine runs on the server and inside the React Native app for offline workouts.
 
 A plan is **data, not code** ([ADR 0005](docs/adr/0005-zod-everywhere.md), plan format spec in Linear). Anything that depends on the athlete (loads, heart-rate zones, flags) is a parameter filled from the assessment; the template never hard-codes it.
 
@@ -29,7 +30,8 @@ Requirements: Node 22 (`.nvmrc`), pnpm 10, Docker (for Postgres and integration 
 pnpm install
 pnpm lint        # biome
 pnpm typecheck   # tsc -b across the workspace
-pnpm test        # vitest
+pnpm test        # vitest (includes the seed files)
+pnpm seed:validate   # parse seed/*.yaml, report every issue with file and path
 ```
 
 Copy `.env.example` to `.env` for local configuration. `.env` files are never committed.

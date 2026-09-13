@@ -213,6 +213,59 @@ describe('validateProgramTemplate (document 15 §4)', () => {
     ).toEqual([]);
   });
 
+  it('checks exercise ids inside shared sections with a path', () => {
+    const errors = validate(
+      template((t) => {
+        t.shared = {
+          warmup_standard: {
+            type: 'WARMUP',
+            slots: [{ exerciseId: 'nope_squat', reps: 10 }],
+          },
+        };
+      }),
+    );
+    expect(errors.map((e) => e.path)).toContain('shared.warmup_standard.slots[0].exerciseId');
+  });
+
+  it('rejects a GATED exercise inside a shared section', () => {
+    const errors = validate(
+      template((t) => {
+        t.shared = { power_prep: { type: 'POWER', slots: [{ exerciseId: 'box_jump', reps: 5 }] } };
+      }),
+    );
+    expect(errors.some((e) => e.path.startsWith('shared.power_prep'))).toBe(true);
+  });
+
+  it('checks exercise ids in addIf and in override replacements', () => {
+    const errors = validate(
+      template((t) => {
+        const section = t.blocks[0]?.sessions?.[0]?.sections[0];
+        if (!section) throw new Error('fixture: section missing');
+        section.addIf = [{ flag: 'ankle_l', slot: { exerciseId: 'missing_drill', reps: 10 } }];
+        slot(t).overrides = [{ when: { flag: 'deep_squat' }, set: { exerciseId: 'ghost_squat' } }];
+      }),
+    );
+    const paths = errors.map((e) => e.path);
+    expect(paths).toContain('blocks[0].sessions[0].sections[0].addIf[0].slot.exerciseId');
+    expect(paths).toContain(
+      'blocks[0].sessions[0].sections[0].slots[0].overrides[0].set.exerciseId',
+    );
+  });
+
+  it('requires refEvenWeeks to point at a shared section', () => {
+    const errors = validate(
+      template((t) => {
+        t.shared = { mob_a: { type: 'MOBILITY', slots: [{ exerciseId: 'back_squat', reps: 8 }] } };
+        t.blocks[0]?.sessions?.[0]?.sections.push({
+          type: 'MOBILITY',
+          ref: 'mob_a',
+          refEvenWeeks: 'mob_b',
+        });
+      }),
+    );
+    expect(errors.map((e) => e.path)).toContain('blocks[0].sessions[0].sections[1].refEvenWeeks');
+  });
+
   it('collects several errors instead of stopping at the first', () => {
     const errors = validate(
       template((t) => {

@@ -99,18 +99,73 @@ export const ExerciseSlot = z.object({
 });
 export type ExerciseSlot = z.infer<typeof ExerciseSlot>;
 
-/** A section either lists slots inline or references a shared definition. */
+/**
+ * Minimal slot inside a shared section (document 15 §3.7): warmup, cooldown and
+ * mobility items are logged, never progressed, so they carry a dose and cues only.
+ */
+export const SharedSlot = z
+  .object({
+    exerciseId: SnakeId,
+    variant: z.string().min(1).optional(),
+    sets: z.number().int().positive().default(1),
+    reps: z.union([z.number().int().positive(), RepRange]).optional(),
+    seconds: z
+      .union([z.number().positive(), z.tuple([z.number().positive(), z.number().positive()])])
+      .optional(),
+    minutes: z.number().positive().optional(),
+    perSide: z.boolean().default(false),
+    tempo: z
+      .string()
+      .regex(/^\d+-\d+-\d+(-\d+)?$/)
+      .optional(),
+    rpe: RpeRange.optional(),
+    why: z.string().min(1).optional(),
+  })
+  .superRefine((slot, ctx) => {
+    const doses = [slot.reps, slot.seconds, slot.minutes].filter((d) => d !== undefined).length;
+    if (doses !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'exactly one of reps, seconds, minutes is required',
+      });
+    }
+  });
+export type SharedSlot = z.infer<typeof SharedSlot>;
+
+/**
+ * A reusable section body (document 15 §3.7): `general` is the aerobic part of a
+ * warmup, `slots` the fixed items, `conditional` items appear only for the listed
+ * flags (document 12 §4.4). `flag` accepts alternatives separated by `|`.
+ */
+export const SharedSection = z.object({
+  type: SectionType,
+  general: SharedSlot.optional(),
+  slots: z.array(SharedSlot).min(1),
+  conditional: z
+    .array(z.object({ flag: z.string().min(1), slots: z.array(SharedSlot).min(1) }))
+    .default([]),
+});
+export type SharedSection = z.infer<typeof SharedSection>;
+
+/**
+ * A section either lists slots inline or references a shared definition.
+ * `refEvenWeeks` swaps the shared definition on even block weeks (document 12 §6:
+ * mobility variant A in odd weeks, B in even weeks).
+ */
 export const Section = z
   .object({
     type: SectionType,
     slots: z.array(ExerciseSlot).optional(),
     ref: SnakeId.optional(),
-    addIf: z
-      .array(z.object({ flag: z.string().min(1), slot: z.record(z.string(), z.unknown()) }))
-      .default([]),
+    refEvenWeeks: SnakeId.optional(),
+    addIf: z.array(z.object({ flag: z.string().min(1), slot: SharedSlot })).default([]),
   })
   .refine((s) => (s.slots === undefined) !== (s.ref === undefined), {
     message: 'section needs either slots or ref',
+  })
+  .refine((s) => s.refEvenWeeks === undefined || s.ref !== undefined, {
+    message: 'refEvenWeeks requires ref',
+    path: ['refEvenWeeks'],
   });
 export type Section = z.infer<typeof Section>;
 
@@ -241,7 +296,7 @@ export const ProgramTemplate = z.object({
     skillLevels: z.object({ ladders: z.array(SnakeId) }).optional(),
   }),
   scheduling: Scheduling,
-  shared: z.record(SnakeId, z.record(z.string(), z.unknown())).default({}),
+  shared: z.record(SnakeId, SharedSection).default({}),
   skills: z.array(SkillUsage).default([]),
   assessment: z.object({
     protocolRef: z.string().min(1),

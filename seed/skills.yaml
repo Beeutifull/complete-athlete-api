@@ -1,0 +1,273 @@
+# Skill ladders (dokument 11, v1 odobreno 2026-09-10). Jedna lestvica = skillId + nivoi.
+# Pravila zapisa:
+#   - exit nivoa N mora biti jednak entry nivoa N+1 (isti kind i value) — validira SkillLadder šema.
+#   - Kriterijum je JEDAN broj (dokument 11 §1: ponavljanja u strogoj seriji ili sekunde u seriji).
+#     Gde dokument traži dva uslova (pull-up nivo 1 i 3, nivo 8 ulaz), primarni je u `value`,
+#     drugi je u `note` i engine ga prikazuje korisniku; automatski se proverava samo `value`.
+#   - work.reps: broj, [min, max] ili "to_rir_2"; work.seconds = start trajanje po seriji.
+#   - workRule = tip pravila iz dokumenta 06 koji vodi rad na nivou.
+#   - typicalWeeks je orijentacija, ne uslov.
+skills:
+  # ------------------------------------------------------------------ Pull-up (§2)
+  - skillId: pull_up
+    name: Pull-up
+    levels:
+      - levelId: 1
+        name: Lat pulldown
+        exerciseId: lat_pulldown
+        entry: { kind: none }
+        exit:
+          kind: seconds
+          value: 20
+          note: "dead hang ≥ 20 s i lat pulldown ≥ 0,60 × BW × 8 na RPE ≤ 8 (prag 0,60 je pretpostavka)"
+        work: { sets: 3, reps: [8, 12], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [3, 6]
+      - levelId: 2
+        name: Active hang
+        exerciseId: active_hang
+        entry: { kind: seconds, value: 20, note: "dead hang ≥ 20 s i pulldown ≥ 0,60 × BW × 8" }
+        exit: { kind: seconds, value: 20, note: "active hang ≥ 20 s, lopatice spuštene" }
+        work: { sets: 3, seconds: 10, maxRpe: 8, perWeek: [2, 2] }
+        workRule: duration_progression
+        typicalWeeks: [2, 4]
+      - levelId: 3
+        name: Scapular pull-up
+        exerciseId: scapular_pull_up
+        entry: { kind: seconds, value: 20, note: "active hang ≥ 20 s" }
+        exit:
+          kind: reps
+          value: 5
+          note: "5 band_assisted_pull_up sa najjačom trakom i 10 scapular pull-up u seriji sa pauzom 1 s"
+        work: { sets: 3, reps: [5, 10], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [2, 4]
+      - levelId: 4
+        name: Band-assisted pull-up
+        exerciseId: band_assisted_pull_up
+        entry: { kind: reps, value: 5, note: "5 asistiranih (traka ili mašina)" }
+        exit: { kind: reps, value: 1, note: "1 strogi pull-up" }
+        work: { sets: 3, reps: [5, 8], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [4, 8]
+      - levelId: 5
+        name: Pull-up 1–4
+        exerciseId: pull_up
+        entry: { kind: reps, value: 1 }
+        exit: { kind: reps, value: 5, note: "5 strogih u jednoj seriji" }
+        work: { sets: 3, reps: to_rir_2, maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [4, 8]
+      - levelId: 6
+        name: Pull-up 5–9
+        exerciseId: pull_up
+        entry: { kind: reps, value: 5 }
+        exit: { kind: reps, value: 10 }
+        work: { sets: 3, reps: [5, 8], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [6, 12]
+      - levelId: 7
+        name: Pull-up 10–14
+        exerciseId: pull_up
+        entry: { kind: reps, value: 10 }
+        exit: { kind: reps, value: 15 }
+        work: { sets: 3, reps: [8, 12], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [8, 16]
+      - levelId: 8
+        name: Weighted pull-up, ulaz
+        exerciseId: weighted_pull_up
+        entry: { kind: reps, value: 15, note: "15 strogih, ili +5 kg × 5" }
+        exit: { kind: load, exerciseId: weighted_pull_up, kg: 10, reps: 5 }
+        work: { sets: 3, reps: [4, 6], maxRpe: 8, perWeek: [1, 2] }
+        workRule: rpe_based
+        typicalWeeks: [8, 16]
+      - levelId: 9
+        name: Weighted pull-up, napredni
+        exerciseId: weighted_pull_up
+        entry: { kind: load, exerciseId: weighted_pull_up, kg: 10, reps: 5 }
+        exit: { kind: load, exerciseId: weighted_pull_up, kg: 20, reps: 5, note: "referentni cilj, vrh lestvice" }
+        work: { sets: 4, reps: [3, 5], maxRpe: 8, perWeek: [1, 1] }
+        workRule: rpe_based
+
+  # ------------------------------------------------------------------ Dip (§3)
+  # Svi ulaze na nivo 1; push-up ≥ 20 i rame PASS → test support holda u prvoj seriji prve
+  # sesije C (≥ 30 s @ RPE ≤ 7 → nivo 2 od sledeće sesije). Nedelje 1–4: ne iznad nivoa 2.
+  # Rame LIMITED → dip se ne programira, slot preuzima push_up lestvica.
+  - skillId: dip
+    name: Dip
+    levels:
+      - levelId: 1
+        name: Dip support hold
+        exerciseId: dip_support_hold
+        entry: { kind: none }
+        exit: { kind: seconds, value: 30 }
+        work: { sets: 3, seconds: 15, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+        typicalWeeks: [1, 3]
+      - levelId: 2
+        name: Band-assisted dip
+        exerciseId: band_assisted_dip
+        entry: { kind: seconds, value: 30, note: "support hold 30 s" }
+        exit: { kind: reps, value: 1, note: "1 strogi dip" }
+        work: { sets: 3, reps: [5, 8], maxRpe: 8, perWeek: [1, 1] }
+        workRule: double_progression
+        typicalWeeks: [3, 6]
+      - levelId: 3
+        name: Dip 1–4
+        exerciseId: dip
+        entry: { kind: reps, value: 1 }
+        exit: { kind: reps, value: 5 }
+        work: { sets: 3, reps: to_rir_2, maxRpe: 8, perWeek: [1, 1] }
+        workRule: double_progression
+        typicalWeeks: [4, 8]
+      - levelId: 4
+        name: Dip 5–9
+        exerciseId: dip
+        entry: { kind: reps, value: 5 }
+        exit: { kind: reps, value: 10 }
+        work: { sets: 3, reps: [5, 8], maxRpe: 8, perWeek: [1, 1] }
+        workRule: double_progression
+        typicalWeeks: [6, 10]
+      - levelId: 5
+        name: Dip 10–14
+        exerciseId: dip
+        entry: { kind: reps, value: 10 }
+        exit: { kind: reps, value: 15 }
+        work: { sets: 3, reps: [8, 12], maxRpe: 8, perWeek: [1, 1] }
+        workRule: double_progression
+        typicalWeeks: [8, 16]
+      - levelId: 6
+        name: Weighted dip
+        exerciseId: weighted_dip
+        entry: { kind: reps, value: 15 }
+        exit: { kind: load, exerciseId: weighted_dip, kg: 20, reps: 5, note: "referentni cilj" }
+        work: { sets: 3, reps: [4, 6], maxRpe: 8, perWeek: [1, 1] }
+        workRule: rpe_based
+
+  # ------------------------------------------------------------------ Hang (§4)
+  # Cap 60 s po seriji. Cooldown vis se ne broji kao skill rad.
+  - skillId: hang
+    name: Hang
+    levels:
+      - levelId: 1
+        name: Dead hang do 30 s
+        exerciseId: dead_hang
+        entry: { kind: none }
+        exit: { kind: seconds, value: 30 }
+        work: { sets: 3, seconds: 15, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+        typicalWeeks: [2, 4]
+      - levelId: 2
+        name: Dead hang do 60 s
+        exerciseId: dead_hang
+        entry: { kind: seconds, value: 30 }
+        exit: { kind: seconds, value: 60 }
+        work: { sets: 3, seconds: 30, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+        typicalWeeks: [3, 6]
+      - levelId: 3
+        name: Active hang do 30 s
+        exerciseId: active_hang
+        entry: { kind: seconds, value: 60, note: "dead hang 60 s" }
+        exit: { kind: seconds, value: 30, note: "active hang 30 s" }
+        work: { sets: 3, seconds: 15, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+        typicalWeeks: [2, 4]
+      - levelId: 4
+        name: Active hang do 60 s
+        exerciseId: active_hang
+        entry: { kind: seconds, value: 30, note: "active hang 30 s" }
+        exit: { kind: seconds, value: 60, note: "active hang 60 s; od 45 s sme dead_hang +10 kg umesto dužeg visa" }
+        work: { sets: 3, seconds: 30, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+        typicalWeeks: [4, 8]
+      - levelId: 5
+        name: Single-arm supported hang (V2)
+        exerciseId: single_arm_supported_hang
+        entry: { kind: seconds, value: 60, note: "active hang 60 s" }
+        exit: { kind: none }
+        work: { sets: 3, seconds: 10, maxRpe: 8, perWeek: [1, 1] }
+        workRule: duration_progression
+
+  # ------------------------------------------------------------------ L-sit (§5)
+  - skillId: l_sit
+    name: L-sit
+    levels:
+      - levelId: 1
+        name: Tuck L-sit do 10 s
+        exerciseId: tuck_l_sit
+        entry: { kind: none }
+        exit: { kind: seconds, value: 10 }
+        work: { sets: 3, seconds: 5, maxRpe: 8, perWeek: [1, 2] }
+        workRule: duration_progression
+        typicalWeeks: [2, 4]
+      - levelId: 2
+        name: Tuck L-sit do 30 s
+        exerciseId: tuck_l_sit
+        entry: { kind: seconds, value: 10 }
+        exit: { kind: seconds, value: 30 }
+        work: { sets: 3, seconds: 10, maxRpe: 8, perWeek: [1, 2] }
+        workRule: duration_progression
+        typicalWeeks: [3, 6]
+      - levelId: 3
+        name: One-leg L-sit
+        exerciseId: one_leg_l_sit
+        entry: { kind: seconds, value: 30, note: "tuck 30 s" }
+        exit: { kind: seconds, value: 20, note: "20 s po strani, obe strane iste sesije" }
+        work: { sets: 3, seconds: 8, maxRpe: 8, perWeek: [1, 2] }
+        workRule: duration_progression
+        typicalWeeks: [4, 8]
+      - levelId: 4
+        name: L-sit do 10 s
+        exerciseId: l_sit
+        entry: { kind: seconds, value: 20, note: "one-leg 20 s po strani" }
+        exit: { kind: seconds, value: 10, note: "10 s pun L-sit" }
+        work: { sets: 3, seconds: 3, maxRpe: 8, perWeek: [1, 2] }
+        workRule: duration_progression
+        typicalWeeks: [4, 8]
+      - levelId: 5
+        name: L-sit do 30 s
+        exerciseId: l_sit
+        entry: { kind: seconds, value: 10 }
+        exit: { kind: seconds, value: 30, note: "vrh lestvice u V1" }
+        work: { sets: 3, seconds: 10, maxRpe: 8, perWeek: [1, 2] }
+        workRule: duration_progression
+        typicalWeeks: [8, 16]
+
+  # ------------------------------------------------------------------ Push-up (§6), rezervni push skill
+  # Programira se kad je dip blokiran (rame LIMITED) ili push-up < 10 u proceni.
+  - skillId: push_up
+    name: Push-up
+    levels:
+      - levelId: 1
+        name: Incline push-up
+        exerciseId: incline_push_up
+        entry: { kind: none }
+        exit: { kind: reps, value: 5, note: "5 strogih na podu" }
+        work: { sets: 3, reps: [8, 15], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [2, 6]
+      - levelId: 2
+        name: Push-up 5–19
+        exerciseId: push_up
+        entry: { kind: reps, value: 5 }
+        exit: { kind: reps, value: 20 }
+        work: { sets: 3, reps: [5, 12], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [2, 6]
+      - levelId: 3
+        name: Push-up 20+
+        exerciseId: push_up
+        entry: { kind: reps, value: 20 }
+        exit: { kind: reps, value: 30 }
+        work: { sets: 3, reps: [12, 20], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression
+        typicalWeeks: [2, 6]
+      - levelId: 4
+        name: Weighted / deficit push-up
+        exerciseId: weighted_push_up
+        entry: { kind: reps, value: 30 }
+        exit: { kind: load, exerciseId: weighted_push_up, kg: 20, reps: 10, note: "referentni cilj; deficit_push_up je alternativna varijanta, jedna po bloku" }
+        work: { sets: 3, reps: [8, 12], maxRpe: 8, perWeek: [1, 2] }
+        workRule: double_progression

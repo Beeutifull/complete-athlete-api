@@ -2,7 +2,7 @@
   "name": "complete-athlete-api",
   "version": "0.1.0",
   "private": true,
-  "description": "Complete Athlete — backend API, domain types and training engine",
+  "description": "Complete Athlete \u2014 backend API, domain types and training engine",
   "packageManager": "pnpm@10.32.1",
   "engines": {
     "node": ">=22"
@@ -16,7 +16,9 @@
     "build": "pnpm -r --filter './packages/*' --filter './apps/*' build",
     "clean": "pnpm -r exec rm -rf dist",
     "schema:generate": "tsx scripts/generate-schema.ts",
-    "schema:check": "pnpm schema:generate && git diff --exit-code -- schema"
+    "schema:check": "pnpm schema:generate && git diff --exit-code -- schema",
+    "seed:validate": "tsx packages/seed/src/cli/validate.ts",
+    "seed:load": "tsx packages/seed/src/cli/load.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",
