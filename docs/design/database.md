@@ -106,7 +106,7 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
   (ADR 0010). `/health` dobija `database: ok | error` i vreme poslednje migracije.
 - Testovi: **testcontainers** diže pravi Postgres po test fajlu; test upisuje trening sa tri serije i čita "prošli
   put" za vežbu; test da `CHECK` odbija RPE 6,3; test da druga ACTIVE dodela pada na unique indeksu.
-- Lokalno: `docker compose up db` (Postgres **18**, isti major kao staging na Coolify-u; Coolify podržava 14–18 nativno).
+- Lokalno: `docker compose up db` (Postgres **18**, isti major kao staging na Coolify-u; Coolify podržava 14–18 nativno). Host port 5433 da ne smeta drugom Postgresu na 5432.
 
 ## 5. Šta ovaj dokument ne rešava (i gde)
 

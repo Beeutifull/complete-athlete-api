@@ -70,4 +70,12 @@ jobs:
           grep -q '"database":"ok"' health.json
           docker exec "$cid" node dist/cli/seed-load.js | tee seed.json
           grep -q '"programTemplates":{"inserted":1' seed.json
-          docker rm -f "$cid" ci-db
+          docker rm -f "$cid"
+
+      - name: Restore drill (dump → fresh Postgres 18 → row counts → API healthy on the copy)
+        env:
+          IMAGE: complete-athlete-api:ci
+        run: |
+          SOURCE_URL=postgres://postgres:postgres@ci-db:5432/complete_athlete NETWORK=ci-net API_IMAGE="$IMAGE" \
+            scripts/db/restore-drill.sh
+          docker rm -f ci-db
