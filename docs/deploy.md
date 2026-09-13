@@ -1,0 +1,63 @@
+# Deploy: Coolify na Hetzneru (ADR 0009)
+
+Jedan Dockerfile, dve Coolify aplikacije: **staging** prati `main`, **production** prati git tagove `v*` (COM-37).
+CI (GitHub Actions) gradi isti image na svakom PR-u i proverava da `/health` vraća sha tog komita, pa Coolify
+nikad ne gradi nešto što CI nije već izgradio.
+
+## Šta radi kod, šta radi Coolify
+
+| Korak | Ko | Gde je definisano |
+| -- | -- | -- |
+| lint, typecheck, test, seed:validate, docker build + smoke `/health` | GitHub Actions | `.github/workflows/ci.yml` |
+| merge u `main` → webhook → `docker build` → zamena kontejnera | Coolify | aplikacija `api-staging` |
+| tag `v*` → isto za production | Coolify | aplikacija `api-production` (COM-37) |
+| `/health` sa `gitSha` iz build arg-a | kod | `apps/api/src/server.ts`, `Dockerfile` (`SOURCE_COMMIT` → `GIT_SHA`) |
+
+## Staging aplikacija u Coolify-u (jednokratno)
+
+1. **Projekat** → *Add Resource* → *Application* → *Private repository (GitHub App)*. Ako GitHub App nije povezan sa
+   nalogom `Beeutifull`, prvo *Sources* → *GitHub App* → instaliraj samo na repo `complete-athlete-api`.
+2. Repo `Beeutifull/complete-athlete-api`, grana **`main`**, *Build Pack* = **Dockerfile**.
+3. *General*: ime `api-staging`; *Dockerfile Location* `/Dockerfile`; *Ports Exposes* `3000`.
+4. *Domains*: `https://api-staging.<domen>`. Coolify sam izdaje Let's Encrypt sertifikat kad DNS pokazuje na server.
+5. *Health Check*: uključi; *Path* `/health`, *Port* `3000`, *Interval* 30 s. Coolify prebacuje saobraćaj na novi
+   kontejner tek kad ovo prođe (zero-downtime).
+6. *Environment Variables*: za sada ništa obavezno. `NODE_ENV`, `PORT`, `HOST` su u image-u. Kad stigne baza
+   (COM-31): `DATABASE_URL` kao *Build Variable = off*, samo runtime.
+7. *Webhooks* / *Auto Deploy*: uključeno (podrazumevano za GitHub App source). Svaki push u `main` pokreće deploy.
+8. Prvi deploy: *Deploy* dugme. Log mora da završi sa `Container started` i zelenim health checkom.
+
+`SOURCE_COMMIT` Coolify prosleđuje kao build arg pri Dockerfile buildu; Dockerfile ga upisuje u `GIT_SHA`, pa
+`/health` vraća sha komita koji radi. Ako vidiš `"gitSha":"dev"`, build arg nije stigao: u *Build Variables*
+dodaj `SOURCE_COMMIT` ručno ili proveri verziju Coolify-a.
+
+## DNS
+
+Jedan `A` zapis: `api-staging.<domen>` → IPv4 Hetzner servera (i `AAAA` ako server ima IPv6). Ništa drugo;
+Coolify-ev Traefik prima 80/443 i rutira po hostu.
+
+## Provera posle merge-a
+
+```sh
+curl -s https://api-staging.<domen>/health | jq
+# očekivano: {"status":"ok","name":"complete-athlete-api","version":"0.1.0","gitSha":"<sha komita u main>",...}
+git rev-parse origin/main   # mora da se poklapa sa gitSha
+```
+
+## Lokalno isto što i server
+
+```sh
+docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t complete-athlete-api:local .
+docker run --rm -p 3000:3000 complete-athlete-api:local
+curl -s localhost:3000/health
+```
+
+## Kad nešto ne radi
+
+| Simptom | Prvo proveri |
+| -- | -- |
+| Coolify build pada na `pnpm install --frozen-lockfile` | lockfile nije ažuriran u PR-u; CI bi to već uhvatio |
+| Kontejner starta pa umre | `docker logs` u Coolify-u; `PORT` mora biti 3000 ili promeni *Ports Exposes* |
+| Health check crven, `/health` radi ručno | *Health Check Path* / *Port* u Coolify-u ne odgovaraju |
+| `gitSha: dev` na stagingu | build arg `SOURCE_COMMIT` nije prosleđen (vidi gore) |
+| Sertifikat ne izlazi | DNS još ne pokazuje na server ili port 80 nije otvoren ka Traefiku |

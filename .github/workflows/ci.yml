@@ -45,5 +45,19 @@ jobs:
       - name: Seed files parse and validate against the domain schemas
         run: pnpm seed:validate
 
-      # Added by later tickets:
-      # - docker build         (COM-28)
+      - name: Docker image builds, stays under 200 MB and answers /health with this commit
+        env:
+          IMAGE: complete-athlete-api:ci
+        run: |
+          docker build --build-arg GIT_SHA="${GITHUB_SHA}" -t "$IMAGE" .
+          size=$(docker image inspect "$IMAGE" --format '{{.Size}}')
+          echo "image size: $((size / 1024 / 1024)) MB"
+          test "$size" -lt $((200 * 1024 * 1024))
+          cid=$(docker run -d -p 3000:3000 "$IMAGE")
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/health > health.json; then break; fi
+            sleep 1
+          done
+          cat health.json
+          grep -q "\"gitSha\":\"${GITHUB_SHA}\"" health.json
+          docker rm -f "$cid"

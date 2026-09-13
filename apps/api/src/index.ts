@@ -1,5 +1,28 @@
-import { ENGINE_SUPPORTS_FORMAT } from '@complete-athlete/engine';
-import { buildInfo } from './build-info.js';
+/**
+ * Process entrypoint. Reads PORT/HOST, listens, and shuts down cleanly on SIGTERM/SIGINT
+ * so Coolify's rolling restarts finish in-flight requests instead of dropping them.
+ */
+import { buildServer } from './server.js';
 
-// Placeholder entrypoint. The Fastify server arrives with COM-28 / COM-32.
-console.log(JSON.stringify({ ...buildInfo(), formatVersion: ENGINE_SUPPORTS_FORMAT }));
+const port = Number(process.env.PORT ?? 3000);
+const host = process.env.HOST ?? '0.0.0.0';
+
+const app = buildServer({ logger: true });
+
+const shutdown = (signal: string) => {
+  app.log.info({ signal }, 'shutting down');
+  app
+    .close()
+    .then(() => process.exit(0))
+    .catch((error: unknown) => {
+      app.log.error(error, 'shutdown failed');
+      process.exit(1);
+    });
+};
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+app.listen({ port, host }).catch((error: unknown) => {
+  app.log.error(error, 'failed to start');
+  process.exit(1);
+});

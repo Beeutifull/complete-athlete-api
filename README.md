@@ -32,7 +32,11 @@ pnpm lint        # biome
 pnpm typecheck   # tsc -b across the workspace
 pnpm test        # vitest (includes the seed files)
 pnpm seed:validate   # parse seed/*.yaml, report every issue with file and path
+pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health
 ```
+
+Same image as production: `docker build -t complete-athlete-api:local . && docker run --rm -p 3000:3000 complete-athlete-api:local`.
+Deployment (Coolify, DNS, health checks) is described in [docs/deploy.md](docs/deploy.md).
 
 Copy `.env.example` to `.env` for local configuration. `.env` files are never committed.
 
@@ -44,7 +48,7 @@ Copy `.env.example` to `.env` for local configuration. `.env` files are never co
 
 ## Status
 
-Bootstrap. See Linear project *Backend API* for the roadmap.
+Domain schemas, seed content and the deploy pipeline are in place; the first API slice is next. See Linear project *Backend API* for the roadmap.
 
 ## License
 
