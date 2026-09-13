@@ -85,7 +85,18 @@ function template(overrides: (t: ProgramTemplateInput) => void): ProgramTemplate
 
 const validate = (t: ProgramTemplateInput) =>
   validateProgramTemplate(ProgramTemplate.parse(t), index);
-const slot = (t: ProgramTemplateInput) => t.blocks[0]!.sessions![0]!.sections[0]!.slots![0]!;
+/** Fixture accessors: fail loudly if the fixture shape changes instead of asserting non-null. */
+function firstSlot(t: ProgramTemplateInput) {
+  const s = t.blocks[0]?.sessions?.[0]?.sections[0]?.slots?.[0];
+  if (!s) throw new Error('fixture: first slot missing');
+  return s;
+}
+function firstWeek(t: ProgramTemplateInput) {
+  const w = t.blocks[0]?.weeks?.[0];
+  if (!w) throw new Error('fixture: first week override missing');
+  return w;
+}
+const slot = firstSlot;
 
 describe('validateProgramTemplate (document 15 §4)', () => {
   it('returns no errors for a valid template', () => {
@@ -157,7 +168,7 @@ describe('validateProgramTemplate (document 15 §4)', () => {
   it('5: a returning/beginner template must protect week 1 (loadFactor <= 0.90, rpeCap <= 5)', () => {
     const errors = validate(
       template((t) => {
-        t.blocks[0]!.weeks![0]!.loadFactor = 0.95;
+        firstWeek(t).loadFactor = 0.95;
       }),
     );
     expect(errors[0]?.path).toBe('blocks[0].weeks[0]');

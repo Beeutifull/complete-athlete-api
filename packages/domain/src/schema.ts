@@ -3,7 +3,7 @@ import { Assessment, ParameterValues, ProgramAssignment } from './athlete.js';
 import { Exercise } from './exercise.js';
 import { ProgramTemplate } from './program.js';
 import { SkillLadder } from './skill.js';
-import { ResolvedSession } from './workout.js';
+import { ResolvedSession, WorkoutLog } from './workout.js';
 
 export type JsonSchema = Record<string, unknown> & { $schema?: string; $id?: string };
 
@@ -15,6 +15,7 @@ const PUBLIC_SCHEMAS = {
   ParameterValues,
   Assessment,
   ResolvedSession,
+  WorkoutLog,
 } as const;
 
 export type PublicSchemaName = keyof typeof PUBLIC_SCHEMAS;

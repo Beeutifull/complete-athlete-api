@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IsoDate } from './athlete.js';
+import { CheckIn, IsoDate } from './athlete.js';
 import { Phase, SectionType, SnakeId } from './enums.js';
 import { SessionId } from './program.js';
 import { Rpe } from './progression.js';
@@ -52,15 +52,120 @@ export const ResolvedSection = z.object({
 });
 export type ResolvedSection = z.infer<typeof ResolvedSection>;
 
+/** Which template session a resolved session or a log belongs to. */
+export const SessionRef = z.object({
+  program: SnakeId,
+  block: SnakeId,
+  week: z.number().int().positive(),
+  session: SessionId,
+});
+export type SessionRef = z.infer<typeof SessionRef>;
+
 export const ResolvedSession = z.object({
   date: IsoDate,
-  template: z.object({
-    program: SnakeId,
-    block: SnakeId,
-    week: z.number().int().positive(),
-    session: SessionId,
-  }),
+  template: SessionRef,
   phase: Phase,
   sections: z.array(ResolvedSection).min(1),
 });
 export type ResolvedSession = z.infer<typeof ResolvedSession>;
+
+/** ISO 8601 timestamp with offset or Z, e.g. 2026-09-14T18:05:00+02:00. */
+export const IsoDateTime = z.iso.datetime({ offset: true });
+export type IsoDateTime = z.infer<typeof IsoDateTime>;
+
+export const WorkoutStatus = z.enum(['IN_PROGRESS', 'COMPLETED', 'ABANDONED']);
+export type WorkoutStatus = z.infer<typeof WorkoutStatus>;
+
+/** Pain reported during a set or an exercise (document 09 pain flow). 0 = none, 10 = worst. */
+export const PainReport = z.object({
+  joint: z.enum([
+    'knee_l',
+    'knee_r',
+    'hip',
+    'low_back',
+    'shoulder_l',
+    'shoulder_r',
+    'elbow',
+    'wrist',
+    'ankle_l',
+    'ankle_r',
+    'other',
+  ]),
+  severity: z.number().int().min(1).max(10),
+  note: z.string().optional(),
+});
+export type PainReport = z.infer<typeof PainReport>;
+
+/**
+ * Everything logged for one exercise slot in one workout. `exerciseId` is what was
+ * actually performed; `plannedExerciseId` is kept when the engine or the athlete
+ * substituted (document 09), so history and progression stay attached to the right slot.
+ */
+export const ExerciseLog = z
+  .object({
+    sectionType: SectionType,
+    exerciseId: SnakeId,
+    plannedExerciseId: SnakeId.optional(),
+    variant: z.string().optional(),
+    sets: z.array(SetLog).min(1),
+    pain: PainReport.optional(),
+    note: z.string().optional(),
+  })
+  .superRefine((log, ctx) => {
+    const seen = new Set<number>();
+    for (const [i, set] of log.sets.entries()) {
+      if (seen.has(set.setIndex)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sets', i, 'setIndex'],
+          message: `duplicate setIndex ${set.setIndex}`,
+        });
+      }
+      seen.add(set.setIndex);
+    }
+  });
+export type ExerciseLog = z.infer<typeof ExerciseLog>;
+
+/**
+ * One performed (or started) workout. This is the data the engine reads after a session
+ * to decide the next prescription (document 06): actual sets and RPE per exercise, the
+ * pre-workout check-in, pain and substitutions. It is not part of the plan format
+ * (document 15 §8); it is what the app generates.
+ */
+export const WorkoutLog = z
+  .object({
+    athleteId: z.string().min(1),
+    date: IsoDate,
+    template: SessionRef,
+    phase: Phase,
+    status: WorkoutStatus,
+    startedAt: IsoDateTime,
+    finishedAt: IsoDateTime.optional(),
+    checkIn: CheckIn.optional(),
+    exercises: z.array(ExerciseLog),
+    note: z.string().optional(),
+  })
+  .superRefine((log, ctx) => {
+    if (log.status === 'COMPLETED' && !log.finishedAt) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['finishedAt'],
+        message: 'required when status is COMPLETED',
+      });
+    }
+    if (log.finishedAt && Date.parse(log.finishedAt) < Date.parse(log.startedAt)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['finishedAt'],
+        message: 'must not be before startedAt',
+      });
+    }
+    if (log.status === 'COMPLETED' && log.exercises.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['exercises'],
+        message: 'a COMPLETED workout has at least one exercise',
+      });
+    }
+  });
+export type WorkoutLog = z.infer<typeof WorkoutLog>;

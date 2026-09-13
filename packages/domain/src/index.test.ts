@@ -7,23 +7,27 @@ describe('domain package surface', () => {
   });
 
   it('exports every schema the seed validator and API need', () => {
-    for (const name of [
-      'Exercise',
-      'SkillLadder',
-      'ProgramTemplate',
-      'ProgressionRule',
-      'Prescription',
-      'Assessment',
-      'CheckIn',
-      'ParameterValues',
-      'ProgramAssignment',
-      'ResolvedSession',
-      'SetLog',
-      'Pattern',
-      'AclClass',
-    ] as const) {
-      expect(domain[name], name).toBeDefined();
-      expect(typeof (domain[name] as { parse?: unknown }).parse, name).toBe('function');
+    // Listed explicitly (not `domain[name]`) so a renamed export fails typecheck, not only the test.
+    const schemas = {
+      Exercise: domain.Exercise,
+      SkillLadder: domain.SkillLadder,
+      ProgramTemplate: domain.ProgramTemplate,
+      ProgressionRule: domain.ProgressionRule,
+      Prescription: domain.Prescription,
+      Assessment: domain.Assessment,
+      CheckIn: domain.CheckIn,
+      ParameterValues: domain.ParameterValues,
+      ProgramAssignment: domain.ProgramAssignment,
+      ResolvedSession: domain.ResolvedSession,
+      SetLog: domain.SetLog,
+      ExerciseLog: domain.ExerciseLog,
+      WorkoutLog: domain.WorkoutLog,
+      Pattern: domain.Pattern,
+      AclClass: domain.AclClass,
+    };
+    for (const [name, schema] of Object.entries(schemas)) {
+      expect(schema, name).toBeDefined();
+      expect(typeof schema.parse, name).toBe('function');
     }
     expect(typeof domain.validateProgramTemplate).toBe('function');
     expect(typeof domain.indexExercises).toBe('function');

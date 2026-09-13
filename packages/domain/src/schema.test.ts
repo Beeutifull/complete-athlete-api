@@ -14,6 +14,7 @@ describe('generateJsonSchemas (document 15 §1, §4)', () => {
         'ProgramTemplate',
         'ResolvedSession',
         'SkillLadder',
+        'WorkoutLog',
       ].sort(),
     );
   });
