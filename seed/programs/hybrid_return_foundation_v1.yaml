@@ -793,13 +793,14 @@ gates:
       - { metric: zone2MinutesLast2Weeks, op: ">=", value: 150 }
       - { metric: hrDriftPct, op: "<", value: 5, minMinutes: 45 }
     unlocks:
-      session: C
+      description: "intervali zamenjuju deo subotnjeg Zone 2 bloka; check-in < 18, pain flag donji deo ili crvena zastavica → Zone 2 iste dužine"
       replace:
+        session: C
         section: ZONE_2
         with:
           exerciseId: bike
+          prescription: { sets: 1, minutes: { fromWeek: zone2Minutes.C }, rpe: [8, 9], why: "VO2max SHORT 6 × 1 min @ ≥ 90% HRmax / 2 min lagano (ned 9–10), LONG 4 × 4 min @ 90–95% / 3 min @ ~70% (ned 11–12); ostatak minuta Zone 2, do ukupno 35–45 min" }
           progression: { type: vo2_interval, stage: SHORT, hrTargetPct: 0.90, sessionsPerWeek: 1, maxSharePct: 20 }
-          note: "SHORT 6 × 1 min @ ≥ 90% HRmax / 2 min lagano (ned 9–10); LONG 4 × 4 min @ 90–95% / 3 min @ ~70% (ned 11–12); check-in < 18, pain flag donji deo ili crvena zastavica → Zone 2 iste dužine"
 
   - id: jumping
     notBeforeWeek: 9
@@ -811,26 +812,37 @@ gates:
       - { metric: grs, op: ">=", value: 60 }
       - { metric: clinicianClearance, field: jumping, op: "==", value: true }
     unlocks:
-      session: B
+      description: "jedina eksplozivna vežba u makrociklusu 1; unilateralni skokovi ostaju za makrociklus 2"
       add:
-        section: POWER
-        afterSection: SKILL
-        slot:
-          exerciseId: box_jump
-          variant: low_box_step_down
-          prescription: { sets: 2, reps: 5, maxRpe: 7, restSec: 120, why: "jedina eksplozivna vežba u makrociklusu 1: bilateralni skok na nisku kutiju sa silaskom, ne doskokom" }
-          progression: { type: none }
+        - session: B
+          section: POWER
+          afterSection: SKILL
+          slot:
+            exerciseId: box_jump
+            variant: low_box_step_down
+            prescription: { sets: 2, reps: 5, maxRpe: 7, restSec: 120, why: "bilateralni skok na nisku kutiju sa silaskom, ne doskokom; koncentrična eksplozivnost sa najmanjim ekscentričnim udarom" }
+            progression: { type: none }
     ifClosed:
-      session: C
+      description: "bezbedna atletika bez doskoka i bez saonica (dokument 08 §4.3); izometrijska priprema za doskok tek uz clinicianClearance.landingPrep"
       add:
-        section: ACCESSORY
-        slot:
-          exerciseId: kettlebell_swing
-          prescription: { sets: 3, reps: [10, 12], maxRpe: 8, restSec: 90, why: "bezbedna atletika bez doskoka: balistički hinge" }
-          progression: { type: double_progression, repRange: [10, 12], sets: 3, step: { mode: pair }, maxRpe: 8 }
-      alsoAdd:
-        - { exerciseId: front_rack_carry, session: A, note: "od nedelje 9 kao treći carry" }
-        - { exerciseId: medicine_ball_chest_pass, session: C, sets: 3, reps: 6, note: "stojeći, u zid" }
+        - session: C
+          section: ACCESSORY
+          slot:
+            exerciseId: kettlebell_swing
+            prescription: { sets: 3, reps: [10, 12], maxRpe: 8, restSec: 90, why: "balistički hinge bez doskoka" }
+            progression: { type: double_progression, repRange: [10, 12], sets: 3, step: { mode: pair }, maxRpe: 8 }
+        - session: A
+          section: ACCESSORY
+          slot:
+            exerciseId: front_rack_carry
+            prescription: { sets: 3, meters: 30, maxRpe: 8, restSec: 90, why: "treći carry od nedelje 9 kao nosač atletike; ravna podloga" }
+            progression: { type: duration_progression, targetMeters: 40, stepMeters: 10, sets: 3, maxRpe: 8, maxMeters: 40, thenStep: { mode: pair } }
+        - session: C
+          section: ACCESSORY
+          slot:
+            exerciseId: medicine_ball_chest_pass
+            prescription: { sets: 3, reps: 6, maxRpe: 7, restSec: 90, why: "eksplozivni push u zid iz stojećeg stava, bez skoka i bez koraka" }
+            progression: { type: none }
       remind: { week: 9, message: gate_jump_physio }
 
   - id: running
