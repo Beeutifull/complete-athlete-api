@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import * as domainForShared from './program.js';
 import { ExerciseSlot, Prescription, ProgramTemplate, WeekOverride } from './program.js';
 
 const squatSlot = {
@@ -145,5 +146,45 @@ describe('ProgramTemplate', () => {
   it('rejects a scheduling.order entry that is not a session id (structural rule lives in validate, so this is accepted)', () => {
     const odd = { ...template, scheduling: { ...template.scheduling, order: ['A', 'X'] } };
     expect(ProgramTemplate.safeParse(odd).success).toBe(true);
+  });
+});
+
+describe('SharedSection (document 15 §3.7)', () => {
+  const { SharedSection, Section } = domainForShared;
+  it('parses a warmup with general part, slots and conditional items', () => {
+    const w = SharedSection.parse({
+      type: 'WARMUP',
+      general: { exerciseId: 'bike', minutes: 5, rpe: [2, 3] },
+      slots: [
+        { exerciseId: 'bodyweight_squat', reps: 10 },
+        { exerciseId: 'deep_squat_hold', seconds: [20, 30] },
+      ],
+      conditional: [
+        {
+          flag: 'ankle_l|ankle_r',
+          slots: [{ exerciseId: 'knee_to_wall', reps: 10, perSide: true }],
+        },
+      ],
+    });
+    expect(w.slots[1]?.seconds).toEqual([20, 30]);
+    expect(w.slots[0]?.sets).toBe(1);
+  });
+
+  it('rejects a shared slot with two doses', () => {
+    expect(
+      SharedSection.safeParse({
+        type: 'WARMUP',
+        slots: [{ exerciseId: 'bike', reps: 10, minutes: 5 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects refEvenWeeks without ref', () => {
+    expect(Section.safeParse({ type: 'MOBILITY', slots: [], refEvenWeeks: 'mob_b' }).success).toBe(
+      false,
+    );
+    expect(
+      Section.safeParse({ type: 'MOBILITY', ref: 'mob_a', refEvenWeeks: 'mob_b' }).success,
+    ).toBe(true);
   });
 });

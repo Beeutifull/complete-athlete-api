@@ -93,15 +93,43 @@ export function validateProgramTemplate(
         );
       }
     });
+
+    slot.overrides.forEach((override, i) => {
+      const replacement = override.set.exerciseId;
+      if (typeof replacement === 'string')
+        checkExercise(`${path}.overrides[${i}].set.exerciseId`, replacement, false);
+    });
   };
+
+  // Shared sections (document 15 §3.7): every id must exist; GATED never appears here.
+  for (const [key, shared] of Object.entries(template.shared)) {
+    const base = `shared.${key}`;
+    if (shared.general)
+      checkExercise(`${base}.general.exerciseId`, shared.general.exerciseId, false);
+    shared.slots.forEach((slot, i) => {
+      checkExercise(`${base}.slots[${i}].exerciseId`, slot.exerciseId, false);
+    });
+    shared.conditional.forEach((c, i) => {
+      c.slots.forEach((slot, j) => {
+        checkExercise(`${base}.conditional[${i}].slots[${j}].exerciseId`, slot.exerciseId, false);
+      });
+    });
+  }
 
   const sessionIds = new Set<string>();
   template.blocks.forEach((block, b) => {
     block.sessions.forEach((session, s) => {
       sessionIds.add(session.meta.id);
       session.sections.forEach((section, c) => {
+        const sectionPath = `blocks[${b}].sessions[${s}].sections[${c}]`;
+        section.addIf.forEach((item, i) => {
+          checkExercise(`${sectionPath}.addIf[${i}].slot.exerciseId`, item.slot.exerciseId, false);
+        });
+        if (section.refEvenWeeks !== undefined && !(section.refEvenWeeks in template.shared)) {
+          add(`${sectionPath}.refEvenWeeks`, `unknown shared section '${section.refEvenWeeks}'`);
+        }
         section.slots?.forEach((slot, l) => {
-          checkSlot(`blocks[${b}].sessions[${s}].sections[${c}].slots[${l}]`, slot);
+          checkSlot(`${sectionPath}.slots[${l}]`, slot);
         });
         if (section.ref !== undefined && !(section.ref in template.shared)) {
           add(
@@ -149,12 +177,19 @@ export function validateProgramTemplate(
     add('scheduling.order', `must contain each session id exactly once (${parts.join('; ')})`);
   }
 
-  // Gates may reference GATED exercises; only check that ids exist.
+  // Gates may reference GATED exercises (that is their purpose); only check that ids exist.
+  type GateUnlocks = {
+    add?: { slot?: { exerciseId?: string } };
+    replace?: { with?: { exerciseId?: string } };
+  };
   template.gates.forEach((gate, g) => {
-    const slot = (gate.unlocks as { add?: { slot?: { exerciseId?: string } } } | undefined)?.add
-      ?.slot;
-    if (slot?.exerciseId)
-      checkExercise(`gates[${g}].unlocks.add.slot.exerciseId`, slot.exerciseId, true);
+    const unlocks = gate.unlocks as GateUnlocks | undefined;
+    const added = unlocks?.add?.slot?.exerciseId;
+    if (added) checkExercise(`gates[${g}].unlocks.add.slot.exerciseId`, added, true);
+    const replaced = unlocks?.replace?.with?.exerciseId;
+    if (replaced) checkExercise(`gates[${g}].unlocks.replace.with.exerciseId`, replaced, true);
+    const closed = (gate.ifClosed as GateUnlocks | undefined)?.add?.slot?.exerciseId;
+    if (closed) checkExercise(`gates[${g}].ifClosed.add.slot.exerciseId`, closed, false);
   });
 
   return errors;
