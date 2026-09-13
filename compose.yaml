@@ -1,0 +1,22 @@
+# Local Postgres, same major as staging (Coolify Postgres 18 service).
+#   docker compose up -d db
+#   DATABASE_URL=postgres://postgres:postgres@localhost:5432/complete_athlete pnpm seed:load
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: complete_athlete
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18 images mount the data directory at /var/lib/postgresql (not .../data)
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d complete_athlete"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  pgdata:

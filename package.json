@@ -18,7 +18,10 @@
     "schema:generate": "tsx scripts/generate-schema.ts",
     "schema:check": "pnpm schema:generate && git diff --exit-code -- schema",
     "seed:validate": "tsx packages/seed/src/cli/validate.ts",
-    "seed:load": "tsx packages/seed/src/cli/load.ts"
+    "seed:load": "tsx apps/api/src/cli/seed-load.ts",
+    "db:generate": "pnpm --filter @complete-athlete/api exec drizzle-kit generate",
+    "db:check": "pnpm db:generate && git diff --exit-code -- apps/api/drizzle",
+    "db:up": "docker compose up -d db"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",

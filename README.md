@@ -9,7 +9,7 @@ This repository holds the HTTP API, the shared domain types, and the **training 
 ## Architecture in ten lines
 
 ```
-apps/api            Fastify HTTP API (REST + OpenAPI), PostgreSQL via Drizzle
+apps/api            Fastify HTTP API (REST + OpenAPI), PostgreSQL via Drizzle; drizzle/ holds SQL migrations
 packages/engine     pure functions: calibration, RPE-based and double progression, readiness, session resolution
 packages/domain     zod schemas + TypeScript types shared by API, seed files and the mobile app
 packages/seed       YAML seed → validated domain objects; `pnpm seed:validate` (CI) and `pnpm seed:load`
@@ -32,8 +32,14 @@ pnpm lint        # biome
 pnpm typecheck   # tsc -b across the workspace
 pnpm test        # vitest (includes the seed files)
 pnpm seed:validate   # parse seed/*.yaml, report every issue with file and path
-pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health
+pnpm db:up           # Postgres 18 in Docker (compose.yaml)
+cp .env.example .env
+pnpm seed:load       # migrate + write exercises, ladders, program (idempotent)
+pnpm --filter @complete-athlete/api dev   # http://localhost:3000/health → database: ok
+pnpm db:generate     # after editing apps/api/src/db/schema.ts: new SQL migration in apps/api/drizzle
 ```
+
+Integration tests start a throwaway Postgres 18 with testcontainers, so `pnpm test` needs Docker running.
 
 Same image as production: `docker build -t complete-athlete-api:local . && docker run --rm -p 3000:3000 complete-athlete-api:local`.
 Deployment (Coolify, DNS, health checks) is described in [docs/deploy.md](docs/deploy.md).

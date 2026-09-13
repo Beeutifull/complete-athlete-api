@@ -12,6 +12,14 @@
   "dependencies": {
     "@complete-athlete/domain": "workspace:*",
     "@complete-athlete/engine": "workspace:*",
-    "fastify": "^5.12.4"
+    "@complete-athlete/seed": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "fastify": "^5.12.4",
+    "postgres": "^3.4.9",
+    "zod": "^4.6.2"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^12.1.0",
+    "drizzle-kit": "^0.31.10"
   }
 }

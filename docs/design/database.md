@@ -38,7 +38,7 @@ erDiagram
 
 | Tabela | Kolone | Napomene |
 | -- | -- | -- |
-| `users` | `id uuid PK`, `email citext UNIQUE`, `password_hash text`, `created_at`, `updated_at` | Samo prijava. `citext` da `Nemanja@` i `nemanja@` budu isti nalog. Refresh tokeni dolaze sa COM-33 kao svoja tabela. |
+| `users` | `id uuid PK`, `email text`, `password_hash text`, `created_at`, `updated_at`; **unique indeks na `lower(email)`** | Samo prijava. Jedinstvenost bez razlike velikih/malih slova preko indeksa na `lower(email)` umesto `citext` ekstenzije (drizzle-kit ne upravlja ekstenzijama; indeks radi isto). Refresh tokeni dolaze sa COM-33 kao svoja tabela. |
 | `athletes` | `id uuid PK`, `user_id uuid FK users`, `display_name text`, `sex`, `birth_date date`, `height_cm smallint`, `timezone text`, `training_status text`, `profile jsonb`, `created_at`, `updated_at` | Jedan korisnik može imati više atleta (trener kasnije); V1 uvek jedan. `profile` = goals, equipment, restrictions po spec §5, validiran zod-om. `timezone` je potreban da "danas" znači isto na telefonu i serveru. |
 
 ### 2.2 Sadržaj (seed, menja se PR-om)
@@ -99,8 +99,9 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
 
 ## 4. Migracije i testovi
 
-- `apps/api/drizzle/schema.ts` je izvor; `drizzle-kit generate` pravi SQL fajlove u `apps/api/drizzle/migrations/`,
-  komitovane i pregledane u PR-u. Ručno pisan SQL samo za ono što drizzle-kit ne zna (parcijalni unique, `CHECK`).
+- `apps/api/src/db/schema.ts` je izvor; `drizzle-kit generate` pravi SQL fajlove u `apps/api/drizzle/`, komitovane i
+  pregledane u PR-u. drizzle-kit zna i parcijalni unique i `CHECK`, pa ručnog SQL-a nema; CI (`pnpm db:check`) pada ako
+  šema i migracije nisu usklađene.
 - Start kontejnera: `migrate()` pre `listen()`; neuspeh = proces izlazi sa kodom 1, Coolify ne prebacuje saobraćaj
   (ADR 0010). `/health` dobija `database: ok | error` i vreme poslednje migracije.
 - Testovi: **testcontainers** diže pravi Postgres po test fajlu; test upisuje trening sa tri serije i čita "prošli
@@ -127,3 +128,9 @@ Nema indeksa na jsonb u V1. Ako se pojavi upit "sve vežbe patterna X dostupne z
 2. `athlete_id` dupliran na istoriji: **da**.
 3. Verzije: **najnovije stabilne**. Postgres **18** (18.6, podržan do novembra 2030, Coolify ga nudi kao servis),
    Node **24 LTS** (aktivni LTS; 26 je "Current" bez LTS statusa i ne ide u produkciju). Node prelazak je zaseban PR.
+
+## 8. Odstupanja pri implementaciji (2026-09-13)
+
+- `citext` → unique indeks na `lower(email)` (§2.1).
+- `seed:load` živi u `apps/api` (`src/cli/seed-load.ts`), ne u `packages/seed`, jer upis traži Drizzle i šemu; `packages/seed` ostaje čist (parsiranje + validacija).
+- `program_templates`: ista `(id, version)` sa drugačijim sadržajem se **odbija** pri `seed:load` (dokument 15 §7: podigni verziju), umesto tihog prepisivanja.

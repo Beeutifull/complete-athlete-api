@@ -25,6 +25,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lo
 # 2) sources, compile, prune
 COPY apps ./apps
 COPY packages ./packages
+COPY seed ./seed
 RUN pnpm typecheck
 RUN pnpm --filter @complete-athlete/api deploy --legacy --prod /out
 
@@ -38,6 +39,9 @@ WORKDIR /app
 COPY --from=build --chown=node:node /out/package.json ./package.json
 COPY --from=build --chown=node:node /out/node_modules ./node_modules
 COPY --from=build --chown=node:node /out/dist ./dist
+# SQL migrations run at start (ADR 0010); seed files for `node dist/cli/seed-load.js`
+COPY --from=build --chown=node:node /out/drizzle ./drizzle
+COPY --from=build --chown=node:node /app/seed ./seed
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
