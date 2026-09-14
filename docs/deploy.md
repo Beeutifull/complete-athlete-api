@@ -25,7 +25,8 @@ nikad ne gradi nešto što CI nije već izgradio.
 6. **Baza**: u istom projektu *Add Resource* → *Database* → **PostgreSQL 18**. Coolify da interni URL oblika
    `postgres://postgres:<lozinka>@<ime-servisa>:5432/postgres`. Napravi bazu `complete_athlete` (Coolify terminal:
    `createdb -U postgres complete_athlete`) ili koristi `postgres` bazu; bitno je da `DATABASE_URL` pokazuje na nju.
-7. *Environment Variables* aplikacije: `DATABASE_URL` (runtime, **ne** build variable), `NODE_ENV=production`.
+7. *Environment Variables* aplikacije: `DATABASE_URL` (runtime, **ne** build variable), `NODE_ENV=production`,
+   `JWT_SECRET` (`openssl rand -base64 48`, nikad isti na stagingu i produkciji), `TRUST_PROXY=true`.
    `PORT` i `HOST` su u image-u. Bez `DATABASE_URL` u produkciji proces odbija start sa jasnom porukom.
 8. Posle prvog uspešnog deploya, jednom: Coolify → aplikacija → *Terminal* → `node dist/cli/seed-load.js`.
    Upisuje biblioteku, lestvice i plan; drugi put ne menja ništa (ADR 0010: seed je komanda, ne deploy korak).
@@ -72,4 +73,6 @@ curl -s localhost:3000/health
 | `/health` vraća 503 i `"database":"error"` | baza pala ili mreža između servisa; Coolify health check tada ne prebacuje saobraćaj |
 | Health check crven, `/health` radi ručno | *Health Check Path* / *Port* u Coolify-u ne odgovaraju |
 | `gitSha: dev` na stagingu | build arg `SOURCE_COMMIT` nije prosleđen (vidi gore) |
+| Start pada sa `JWT_SECRET is required` | dodaj `JWT_SECRET` u env aplikacije (runtime) |
+| Rate limit blokira sve korisnike zajedno | `TRUST_PROXY=true` nedostaje, svi zahtevi dolaze sa IP-ja Traefika |
 | Sertifikat ne izlazi | DNS još ne pokazuje na server ili port 80 nije otvoren ka Traefiku |

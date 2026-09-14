@@ -4,6 +4,8 @@ import { readSeedDir } from '@complete-athlete/seed/fs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import { DEV_JWT_SECRET } from './config.js';
+import { tokenService } from './modules/auth/tokens.js';
 
 const seed = checkSeed(readSeedDir(join(import.meta.dirname, '..', '..', '..', 'seed'))).seed;
 if (!seed) throw new Error('seed invalid');
@@ -46,11 +48,23 @@ describe('request ids', () => {
 });
 
 describe('error shape', () => {
+  it('unknown route without a token → 401 (no route enumeration for anonymous callers)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/nope' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().code).toBe('UNAUTHORIZED');
+  });
+
   it('unknown route → 404 in the common error format with the request id', async () => {
+    const token = await tokenService({
+      secret: DEV_JWT_SECRET,
+      issuer: 'complete-athlete-api',
+      accessTtlSec: 60,
+      refreshTtlDays: 1,
+    }).signAccess('u');
     const res = await app.inject({
       method: 'GET',
       url: '/nope',
-      headers: { 'x-request-id': 'r1' },
+      headers: { 'x-request-id': 'r1', authorization: `Bearer ${token}` },
     });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toEqual({

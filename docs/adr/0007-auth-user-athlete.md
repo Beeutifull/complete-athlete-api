@@ -13,3 +13,6 @@ Own auth: argon2id password hashes, short-lived JWT access tokens, rotating refr
 
 ## Consequences
 No external dependency for a single user, and a chance to understand JWT and refresh rotation. Adding coaches later means a `coach_athletes` relation, not a redesign. Adding OAuth later replaces only the auth module.
+
+## Update 2026-09-13
+Implemented in COM-33 with `auth_identities` (several sign-in methods per user, password being the first) and hashed, rotating refresh tokens with reuse detection. Design and reasoning: docs/design/auth.md.

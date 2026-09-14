@@ -60,6 +60,7 @@ jobs:
           docker run -d --name ci-db --network ci-net -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=complete_athlete postgres:18-alpine
           for i in $(seq 1 30); do docker exec ci-db pg_isready -U postgres -d complete_athlete && break; sleep 1; done
           cid=$(docker run -d --network ci-net -p 3000:3000 -e NODE_ENV=production \
+            -e JWT_SECRET=ci-only-secret-0123456789abcdef0123456789abcdef \
             -e DATABASE_URL=postgres://postgres:postgres@ci-db:5432/complete_athlete "$IMAGE")
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3000/health > health.json; then break; fi
@@ -69,7 +70,11 @@ jobs:
           grep -q "\"gitSha\":\"${GITHUB_SHA}\"" health.json
           grep -q '"database":"ok"' health.json
           curl -fsS http://127.0.0.1:3000/docs/json | grep -q '"/exercises/{id}"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3000/exercises?pattern=NOPE')" = "400"
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3000/exercises')" = "401"
+          access=$(curl -fsS -X POST http://127.0.0.1:3000/auth/register -H 'content-type: application/json' \
+            -d '{"email":"ci@example.com","password":"ci-smoke-password"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["accessToken"])')
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $access" 'http://127.0.0.1:3000/exercises?pattern=NOPE')" = "400"
+          curl -fsS -H "authorization: Bearer $access" http://127.0.0.1:3000/auth/me | grep -q '"email":"ci@example.com"'
           docker exec "$cid" node dist/cli/seed-load.js | tee seed.json
           grep -q '"programTemplates":{"inserted":1' seed.json
           docker rm -f "$cid"
