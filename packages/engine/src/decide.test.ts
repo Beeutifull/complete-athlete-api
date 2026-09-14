@@ -146,3 +146,60 @@ describe('readiness layer (document 05 §6, 06 §3)', () => {
     });
   });
 });
+
+describe('Rule F inside decide (document 06 §9)', () => {
+  const squat = { type: 'rpe_based', targetRpe: [6, 7], stepKg: 5, programmedStep: true } as const;
+  const session = (rpe: number): DecideInput['session'] => ({
+    currentKg: 75,
+    plannedReps: 6,
+    sets: [6, 6, 6].map((r) => ({ reps: r, kg: 75, rpe, completed: true })),
+    step: { mode: 'kg', kg: 5 },
+  });
+  const retraining = { oldWorkingKg: 110, week2Kg: 72.5, retrainingWeeks: 4 }; // gap 12.5/week
+
+  it('uses the retraining step when Rule A says INCREASE and explains it', () => {
+    const d = decide({ ...base, rule: squat, session: session(6.5), retraining });
+    expect(d).toMatchObject({ action: 'INCREASE', nextKg: 87.5 });
+    expect(d.reason).toContain('110');
+  });
+
+  it('does not touch HOLD or DECREASE', () => {
+    expect(decide({ ...base, rule: squat, session: session(8), retraining })).toMatchObject({
+      action: 'HOLD',
+      nextKg: 75,
+    });
+  });
+
+  it('after three weeks over target the default step is back', () => {
+    const d = decide({
+      ...base,
+      rule: squat,
+      session: session(6.5),
+      retraining: { ...retraining, consecutiveWeeksOverTarget: 3 },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', nextKg: 80 });
+    expect(d.reason).not.toContain('Pravilo F');
+  });
+
+  it('when the gap step equals the default there is no extra sentence', () => {
+    const d = decide({
+      ...base,
+      rule: squat,
+      session: session(6.5),
+      retraining: { oldWorkingKg: 110, week2Kg: 72.5, retrainingWeeks: 11 },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', nextKg: 80 });
+    expect(d.reason).not.toContain('Pravilo F');
+  });
+
+  it('bodyweight retraining falls back to a 2.5 kg increment for the gap step', () => {
+    const d = decide({
+      ...base,
+      rule: squat,
+      session: { ...session(6.5), step: { mode: 'none' } },
+      retraining,
+    });
+    expect(d.action).toBe('INCREASE');
+    expect(d.nextKg).toBeUndefined();
+  });
+});

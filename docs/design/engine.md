@@ -10,8 +10,8 @@ Ulaz: dokument 05 §3.4, §4.2, §5, §6; dokument 06 §2–§5, §10–§11; di
 dokumentu; kad se dokument promeni, test pada.
 
 Faza 1a pokriva: RTS tabelu i e1RM, početne težine, kalibraciju (nedelje 1–2), Pravilo A (RPE), Pravilo B (dupla
-progresija), redosled odlučivanja `decide()` sa readiness slojem i tekstom razloga. Ne pokriva: Pravilo C/D/E,
-Pravilo F, pain flow, deload signale (faze 1b–4); `decide()` za te grane vraća eksplicitan "ide u drugi tok".
+progresija), Pravilo F (korak u retreningu), redosled odlučivanja `decide()` sa readiness slojem i tekstom razloga.
+Ne pokriva: Pravilo C/D/E, pain flow, deload signale (faze 1b–4); `decide()` za te grane vraća eksplicitan "ide u drugi tok".
 
 ## 2. Moduli i API
 
@@ -23,7 +23,8 @@ Pravilo F, pain flow, deload signale (faze 1b–4); `decide()` za te grane vrać
 | `calibration.ts` | `calibrationStep({ currentKg, plannedRpe, sets, step })`, `calibrationComplete(deltas)`, `bestE1rmFromSets(sets)` | 05 §5 |
 | `rules/rule-a.ts` | `ruleA(params, session)` | 06 §4 |
 | `rules/rule-b.ts` | `ruleB(params, session)` | 06 §5 |
-| `decide.ts` | `decide(input)`: pain → kalibracija → deload → pravilo → readiness; `reason` po §11 | 06 §3, §11 |
+| `rules/rule-f.ts` | `retrainingStep(input)`: nedeljni korak koji zatvara razliku do stare radne težine | 06 §9 |
+| `decide.ts` | `decide(input)`: pain → kalibracija → deload → pravilo (+ Pravilo F na korak) → readiness; `reason` po §11 | 06 §3, §11 |
 | `session.ts` | izvedene veličine: `avgRpe`, `maxRpe`, `allReps`, `anyFail`, `failedSets` | 06 §2 |
 
 Izlaz svake odluke je isti tip:
@@ -77,9 +78,12 @@ regularan ishod rampe ("kalibracija se odlaže za nedelju 1").
 
 1. **"Svaki korak od 0,5 RPE pomera jedno ponavljanje" (05 §3.4)** ne odgovara brojevima u istom pasusu ni
    standardnoj RTS tabeli, gde **ceo RPE** pomera jedno ponavljanje (5 @ 8 = 6 @ 9 = 7 @ 10, kako i dokument kaže).
+   Provereno 2026-09-14 i na javnim reprodukcijama Tuchschererove tabele (5 @ 8 = 81,1%, 0,5 RPE ≈ 2% maksimuma).
    Implementirana je tabela čiji brojevi odgovaraju svim primerima; rečenicu u dokumentu treba ispraviti.
 2. **Pravilo A, uslov `avgRpe ≥ max + 2` bez promašenih ponavljanja** → DECREASE 4% (ne 5%), jer nije ispunjen ni
-   `failedSets ≥ 2` ni `maxRpe = 10`. Dokument to ne pokazuje primerom.
+   `failedSets ≥ 2` ni `maxRpe = 10`. Dokument to ne pokazuje primerom. Praksa RPE autoregulacije (RTS, Helms)
+   spušta 2–5% kad je RPE 0,5–1 iznad cilja, pa je 4% za dva RPE iznad, uz HOLD sledeći put ako je i dalje iznad,
+   blaga ali samoispravljajuća korekcija; ostaje 4%.
 3. **Pravilo A, `programmedStep: false` i avgRpe u opsegu** → HOLD. Znači da bez programiranog skoka težina raste samo
    kad je lakše od plana (avgRpe < min). To je doslovno §4; potvrdi da je namerno (u Bloku 1 svi rpe_based slotovi
    imaju `programmedStep: true`, pa se ne oseća).
@@ -90,12 +94,17 @@ regularan ishod rampe ("kalibracija se odlaže za nedelju 1").
    maxRpe + 0,5` nije ispunjen → HOLD, ne INCREASE, sa razlogom "sve na maksimumu, ali preteško". Dokument nema
    primer; ovo je konzervativno čitanje.
 6. **Početne težine, nedelje 1–2: `pct(r, cilj)`, ne `pct(r, 6)`.** Tabela u 05 §4.2 piše `pct(r, 6) × 0,90`, ali
-   primer pulldowna u 05 §8 (cilj RPE 7) računa `pct(10, 7) × 0,90 = 43,5 → 45`. Sa `pct(10, 6)` bi bilo 41,7 → 40,
-   a nedelja 1 bi bila ≈ RPE 3,5 umesto najavljenih 4–5. Za squat, bench i RDL (cilj 6) obe formule daju iste
-   brojeve. Implementirano `pct(r, cilj)`; tabelu u dokumentu treba ispraviti.
-7. **Pravilo F** (nedeljni skok tokom retreninga) je u dizajn dokumentu u fazi 4, a tvoj profil je RETURNING od
-   nedelje 3. Bez njega Pravilo A daje +5 kg/ned na squatu što se poklapa sa primerom u 06 §9 (3,75 → 5), pa faza 4
-   može da sačeka; potvrdi.
+   primer pulldowna u 05 §8 (cilj RPE 7) računa `pct(10, 7) × 0,90 = 43,5 → 45`. Sa `pct(10, 6)` bi bilo 41,7 → 40.
+   Za squat, bench i RDL (cilj 6) obe formule daju iste brojeve. Implementirano `pct(r, cilj)`; tabelu u dokumentu
+   treba ispraviti. Napomena: ×0,90 spušta oko 2–2,5 RPE (0,5 RPE ≈ 2%), pa je nedelja 1 za cilj 6 realno ≈ RPE
+   3,5–4, malo ispod "≈ 4–5" iz dokumenta; to je namerno zaštitno (spike COM-6) i ostaje 0,90.
+7. **Pravilo F je ipak implementirano sada** (`rules/rule-f.ts`, ulaz `retraining` u `decide()`), ne u fazi 4.
+   Razlog: primenjuje se od nedelje 3 Bloka 1, a tvoj status je RETURNING. Za squat daje isti korak kao
+   Pravilo A (3,75 → 5 kg), ali za **bench** (stara radna 90 × 5, nedelja 2 na 52,5) daje 3,75 → **5 kg** umesto
+   2,5, dakle brži povratak gornjeg dela. Zaokruživanje 3,75 ide na 5 (najbliži, sa pola nagore); alternativa je
+   nadole (2,5), što bi Pravilo F za bench učinilo praznim. Korak važi samo kad Pravilo A kaže INCREASE, i gasi se
+   posle tri uzastopne nedelje iznad ciljnog RPE; brojač nedelja vodi pozivalac (stanje dodele).
+   Literatura o retreningu (muscle memory: 70–80% stare snage za 8–12 nedelja) podržava brži korak dok RPE to dozvoljava.
 
 ## 6. Testovi
 

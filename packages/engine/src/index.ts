@@ -21,4 +21,5 @@ export * from './rounding.js';
 export * from './rts.js';
 export * from './rules/rule-a.js';
 export * from './rules/rule-b.js';
+export * from './rules/rule-f.js';
 export * from './session.js';

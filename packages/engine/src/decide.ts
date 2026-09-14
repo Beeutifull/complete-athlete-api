@@ -3,6 +3,7 @@ import type { Decision } from './decision.js';
 import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
 import { ruleA } from './rules/rule-a.js';
 import { ruleB } from './rules/rule-b.js';
+import { type RetrainingInput, retrainingStep } from './rules/rule-f.js';
 import { type ActualSet, fmt } from './session.js';
 
 export type Phase = 'CALIBRATION' | 'PROGRESSION' | 'CONSOLIDATION' | 'DELOAD' | 'ASSESSMENT';
@@ -45,6 +46,11 @@ export interface DecideInput {
   calibration?: { plannedRpe: number } | undefined;
   /** Default deload response until document 13 rules arrive (phase 4). */
   deload?: { weightPct?: number | undefined; volumePct?: number | undefined } | undefined;
+  /**
+   * Rule F (document 06 §9): present only for RETURNING athletes with a known old working weight.
+   * Replaces Rule A's programmed step with the weekly step that closes the gap.
+   */
+  retraining?: Omit<RetrainingInput, 'stepKg' | 'increment'> | undefined;
 }
 
 export const DELOAD_DEFAULT_WEIGHT_PCT = 10;
@@ -116,13 +122,29 @@ export function decide(input: DecideInput): Decision {
     case 'rpe_based': {
       const plannedReps =
         typeof session.plannedReps === 'number' ? session.plannedReps : session.plannedReps[0];
-      decision = ruleA(input.rule, {
-        currentKg: cur,
-        plannedReps,
-        sets: session.sets,
-        step: session.step,
-        rounding: session.rounding,
-      });
+      const stepKg = input.retraining
+        ? retrainingStep({
+            ...input.retraining,
+            stepKg: input.rule.stepKg,
+            increment: incrementFor(session.step, session.rounding) ?? 2.5,
+          }).stepKg
+        : input.rule.stepKg;
+      decision = ruleA(
+        { ...input.rule, stepKg },
+        {
+          currentKg: cur,
+          plannedReps,
+          sets: session.sets,
+          step: session.step,
+          rounding: session.rounding,
+        },
+      );
+      if (input.retraining && stepKg !== input.rule.stepKg && decision.action === 'INCREASE') {
+        decision = {
+          ...decision,
+          reason: `${decision.reason} Korak je veći jer si pre pauze dizao ${fmt(input.retraining.oldWorkingKg)} kg (Pravilo F).`,
+        };
+      }
       break;
     }
     case 'double_progression':
