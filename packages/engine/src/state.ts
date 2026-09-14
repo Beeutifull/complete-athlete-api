@@ -1,0 +1,108 @@
+import type { Decision } from './decision.js';
+
+/**
+ * Engine state carried on `program_assignments.state` (docs/design/database.md §2.3).
+ * The engine owns the shape and migrates it on read, so the database never rewrites data.
+ */
+export const ASSIGNMENT_STATE_VERSION = 1;
+
+export interface ExerciseState {
+  /** Load for the next session of this exercise; absent for bodyweight work. */
+  nextKg?: number | undefined;
+  /** Target reps per set for the next session (double progression). */
+  targetReps?: number[] | undefined;
+  /** Last decision, kept so the app can show "why" next to the prescription. */
+  last?: { action: Decision['action']; reason: string; at: string; workoutId: string } | undefined;
+  /** Weeks during which Rule A must skip the programmed step (set by a hard decrease). */
+  freezeStepUntilWeek?: number | undefined;
+  /** Calibration deltas (actual − planned RPE), newest last; two within ±0.5 end calibration. */
+  calibrationDeltas?: number[] | undefined;
+  /** Working load at the end of week 2; Rule F needs it to size the weekly step. */
+  week2Kg?: number | undefined;
+  /** Consecutive weeks whose average RPE landed above target; at 3 Rule F switches off. */
+  weeksAboveTarget?: number | undefined;
+}
+
+export interface AssignmentState {
+  version: number;
+  exercises: Record<string, ExerciseState>;
+  /** Gates opened so far (document 08 §4); phase 4 fills this. */
+  openGates?: string[] | undefined;
+  /** Equipment the gym is missing right now, from the athlete's answer. */
+  missingEquipment?: string[] | undefined;
+}
+
+export function emptyState(): AssignmentState {
+  return { version: ASSIGNMENT_STATE_VERSION, exercises: {} };
+}
+
+/** Reads a stored state of any past version into the current shape. */
+export function readState(raw: unknown): AssignmentState {
+  if (!raw || typeof raw !== 'object') return emptyState();
+  const s = raw as Partial<AssignmentState> & { loads?: Record<string, number> };
+  const exercises: Record<string, ExerciseState> = { ...(s.exercises ?? {}) };
+  // v0 (COM-34 placeholder) kept a flat `loads` map
+  for (const [id, kg] of Object.entries(s.loads ?? {})) {
+    exercises[id] = { ...exercises[id], nextKg: kg };
+  }
+  return {
+    version: ASSIGNMENT_STATE_VERSION,
+    exercises,
+    ...(s.openGates ? { openGates: s.openGates } : {}),
+    ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
+  };
+}
+
+/** Loads for `resolveSession`: `{ exerciseId: kg }` from the per-exercise state. */
+export function stateLoads(state: AssignmentState): Record<string, number> {
+  const loads: Record<string, number> = {};
+  for (const [id, e] of Object.entries(state.exercises)) {
+    if (e.nextKg !== undefined) loads[id] = e.nextKg;
+  }
+  return loads;
+}
+
+export interface RecordDecisionInput {
+  state: AssignmentState;
+  exerciseId: string;
+  decision: Decision;
+  /** Week of the plan the finished session belonged to. */
+  weekIndex: number;
+  workoutId: string;
+  at: string;
+  /** Load actually used in the finished session; stored as `week2Kg` at the end of week 2. */
+  usedKg?: number | undefined;
+  /** Calibration delta of the finished session, when it ran under CALIBRATION. */
+  calibrationDelta?: number | undefined;
+}
+
+/**
+ * Folds one decision into the state: next load and reps, the reason for the UI, the freeze
+ * window after a hard decrease, calibration deltas, and the two counters Rule F needs.
+ */
+export function recordDecision(input: RecordDecisionInput): AssignmentState {
+  const { state, exerciseId, decision, weekIndex } = input;
+  const prev = state.exercises[exerciseId] ?? {};
+  const next: ExerciseState = {
+    ...prev,
+    ...(decision.nextKg !== undefined ? { nextKg: decision.nextKg } : {}),
+    ...(decision.targetReps !== undefined ? { targetReps: decision.targetReps } : {}),
+    last: {
+      action: decision.action,
+      reason: decision.reason,
+      at: input.at,
+      workoutId: input.workoutId,
+    },
+  };
+  if (decision.freezeProgrammedStepWeeks !== undefined) {
+    next.freezeStepUntilWeek = weekIndex + decision.freezeProgrammedStepWeeks;
+  }
+  if (input.calibrationDelta !== undefined) {
+    next.calibrationDeltas = [...(prev.calibrationDeltas ?? []), input.calibrationDelta].slice(-4);
+  }
+  if (weekIndex === 2 && input.usedKg !== undefined) next.week2Kg = input.usedKg;
+  if (decision.aboveTarget !== undefined) {
+    next.weeksAboveTarget = decision.aboveTarget ? (prev.weeksAboveTarget ?? 0) + 1 : 0;
+  }
+  return { ...state, exercises: { ...state.exercises, [exerciseId]: next } };
+}

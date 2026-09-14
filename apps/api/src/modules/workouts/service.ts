@@ -1,11 +1,32 @@
-import type { ParameterValues, ProgramTemplate, ResolvedSession } from '@complete-athlete/domain';
-import { resolveSession, scheduleWeek, type WeekSchedule } from '@complete-athlete/engine';
+import type {
+  CheckIn,
+  ParameterValues,
+  ProgramTemplate,
+  ResolvedSession,
+} from '@complete-athlete/domain';
+import {
+  ASSIGNMENT_STATE_VERSION,
+  type AssignmentState,
+  type Decision,
+  decide,
+  e1rm,
+  type ReadinessResult,
+  readinessSignal,
+  readState,
+  recordDecision,
+  resolveDetailed,
+  resolveSession,
+  type SlotRule,
+  scheduleWeek,
+  stateLoads,
+  type WeekSchedule,
+} from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
 import { addDays, daysBetween, todayIn, weekdayOf } from '../../lib/dates.js';
-import { AppError, NotFoundError } from '../../lib/errors.js';
+import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssignmentRepo } from '../assignments/repo.js';
 import type { AthleteService } from '../athletes/service.js';
-import type { WorkoutRepo, WorkoutRow } from './repo.js';
+import type { HistorySetRow, SetPatch, SetRow, WorkoutRepo, WorkoutRow } from './repo.js';
 
 export interface TodayResult {
   date: string;
@@ -67,6 +88,8 @@ export function workoutService(
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
       if (!block) throw new NotFoundError('block', located.blockId);
 
+      // A workout planned for an earlier day that was never started counts as missed (document 07 §2).
+      await repo.abandonStale(assignment.id, date);
       const existing = await repo.inRange(assignment.id, weekStart, weekEnd);
       const todays = existing.find((w) => w.plannedOn === date);
       const done = existing
@@ -106,10 +129,11 @@ export function workoutService(
           plannedSets: 0,
         };
       }
-      const state = assignment.state as {
-        loads?: Record<string, number>;
-        openGates?: string[];
-        missingEquipment?: string[];
+      const stored = readState(assignment.state);
+      const state = {
+        loads: stateLoads(stored),
+        ...(stored.openGates ? { openGates: stored.openGates } : {}),
+        ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
       };
       const session = resolveSession({
         template,
@@ -145,9 +169,350 @@ export function workoutService(
         plannedSets: created.plannedSets,
       };
     },
+
+    /** POST /workouts/:id/start: records the check-in and the readiness it implies (document 05 §6). */
+    async start(userId: string, workoutId: string, checkIn?: CheckIn): Promise<StartResult> {
+      const workout = await load(userId, workoutId);
+      if (workout.status === 'COMPLETED') throw new ConflictError('workout is already finished');
+      const readiness = checkIn ? readinessSignal(checkIn) : undefined;
+      const started = workout.startedAt
+        ? workout // idempotent: a second start keeps the original timestamp
+        : await repo.start(workoutId, checkIn ?? null, new Date());
+      if (workout.startedAt && checkIn) await repo.start(workoutId, checkIn, workout.startedAt);
+      return { workout: started, readiness, sets: await repo.sets(workoutId) };
+    },
+
+    /** PUT /workouts/:id/sets/:setId: one logged set. Idempotent, so an offline retry is safe. */
+    async logSet(
+      userId: string,
+      workoutId: string,
+      setId: string,
+      patch: SetPatch,
+    ): Promise<SetRow> {
+      const workout = await load(userId, workoutId);
+      if (workout.status === 'COMPLETED') throw new ConflictError('workout is already finished');
+      const existing = await repo.findSet(workoutId, setId);
+      if (!existing) throw new NotFoundError('set in workout', setId);
+      if (patch.exerciseId && patch.exerciseId !== existing.exerciseId) {
+        // substitution (document 09): keep the planned exercise so history stays attached to the slot
+        patch.plannedExerciseId = existing.plannedExerciseId ?? existing.exerciseId;
+      }
+      const updated = await repo.updateSet(setId, patch);
+      if (!workout.startedAt) await repo.start(workoutId, workout.checkIn ?? null, new Date());
+      return updated;
+    },
+
+    /** POST /workouts/:id/cardio: the aerobic block of a session (document 06 §7 reads these). */
+    async logCardio(userId: string, workoutId: string, body: CardioInput): Promise<{ id: string }> {
+      const workout = await load(userId, workoutId);
+      return repo.insertCardio({
+        athleteId: workout.athleteId,
+        workoutId,
+        performedOn: workout.plannedOn,
+        ...body,
+      });
+    },
+
+    /** POST /workouts/:id/pain: the raw report (document 09 §2); the pain flow itself is engine phase 2. */
+    async reportPain(userId: string, workoutId: string, body: PainInput): Promise<{ id: string }> {
+      const workout = await load(userId, workoutId);
+      return repo.insertPain({ athleteId: workout.athleteId, workoutId, ...body });
+    },
+
+    /**
+     * POST /workouts/:id/finish: the only place the engine writes. For every slot with a rule,
+     * `decide()` runs against the sets as logged and its answer is folded into the assignment
+     * state (next load, target reps, the reason the athlete sees). Idempotent: finishing twice
+     * returns the decisions already stored for this workout.
+     */
+    async finish(userId: string, workoutId: string, note?: string): Promise<FinishResult> {
+      const workout = await load(userId, workoutId);
+      const assignment = await assignments.findById(workout.assignmentId);
+      if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
+      let state = readState(assignment.state);
+
+      if (workout.status === 'COMPLETED') {
+        return { workout, decisions: storedDecisions(state, workoutId), alreadyFinished: true };
+      }
+
+      const [template, exercises] = await Promise.all([
+        content.template(assignment.templateId, assignment.templateVersion),
+        content.exercises(),
+      ]);
+      const { slotRules } = resolveDetailed({
+        template,
+        blockId: workout.blockId,
+        weekIndex: workout.weekIndex,
+        sessionId: workout.sessionId,
+        date: workout.plannedOn,
+        athlete: {
+          parameterValues: assignment.parameterValues as ParameterValues,
+          exercises,
+          state: { loads: stateLoads(state) },
+        },
+      });
+
+      const sets = await repo.sets(workoutId);
+      const painful = new Set(await repo.painExerciseIds(workoutId));
+      const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
+      const parameterValues = assignment.parameterValues as ParameterValues;
+      const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
+      const at = new Date();
+      const decisions: ExerciseDecision[] = [];
+
+      for (const rule of slotRules) {
+        const slotSets = sets.filter(
+          (s) => s.sectionIndex === rule.sectionIndex && s.slotIndex === rule.slotIndex,
+        );
+        if (slotSets.length === 0) continue;
+        const logged = slotSets.filter((s) => s.completed || s.actualReps !== null);
+        // a slot nobody touched is not evidence for or against the load
+        if (logged.length === 0) continue;
+        const exerciseId = logged[0]?.exerciseId ?? rule.exerciseId;
+        const exercise = exercises.get(exerciseId);
+        if (!exercise) continue;
+        const currentKg =
+          logged.find((s) => s.actualKg !== null)?.actualKg ??
+          rule.plannedKg ??
+          slotSets[0]?.plannedKg ??
+          0;
+        const decision = decide({
+          rule: engineRule(
+            rule,
+            state.exercises[exerciseId]?.freezeStepUntilWeek,
+            workout.weekIndex,
+          ),
+          phase: workout.phase as Parameters<typeof decide>[0]['phase'],
+          pain: painful.has(exerciseId),
+          readiness: readiness?.signal ?? 'NORMAL',
+          session: {
+            currentKg,
+            plannedReps: plannedRepsOf(rule),
+            sets: logged.map((s) => ({
+              reps: s.actualReps ?? 0,
+              kg: s.actualKg ?? undefined,
+              rpe: s.rpe ?? undefined,
+              completed: s.completed,
+            })),
+            step: { mode: exercise.stepMode, kg: exercise.stepKg },
+          },
+          ...(workout.phase === 'CALIBRATION'
+            ? {
+                calibration: {
+                  plannedRpe: slotSets[0]?.plannedRpeMax ?? rule.prescription.maxRpe ?? 5,
+                },
+              }
+            : {}),
+          ...(retrainingFor(parameterValues, state, exerciseId, planWeek) ?? {}),
+        });
+        state = recordDecision({
+          state,
+          exerciseId,
+          decision,
+          weekIndex: workout.weekIndex,
+          workoutId,
+          at: at.toISOString(),
+          usedKg: currentKg,
+          ...(decision.calibrationDelta !== undefined
+            ? { calibrationDelta: decision.calibrationDelta }
+            : {}),
+        });
+        decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
+      }
+
+      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      const finished = await repo.finish(workoutId, at, note);
+      return { workout: finished, decisions, alreadyFinished: false };
+    },
+
+    /** GET /athletes/:id/exercises/:exerciseId/history: what I did last time, and the e1RM trend. */
+    async history(
+      userId: string,
+      athleteId: string,
+      exerciseId: string,
+      limit = 10,
+    ): Promise<HistoryResult> {
+      await access.assertAccess(userId, athleteId);
+      const rows = await repo.history(athleteId, exerciseId, limit);
+      const sessions = groupSessions(rows);
+      const trend = sessions
+        .map((s) => ({ date: s.date, e1rm: s.e1rm }))
+        .filter((p): p is { date: string; e1rm: number } => p.e1rm !== null);
+      const best = sessions.reduce<HistorySession['sets'][number] | null>((acc, session) => {
+        for (const set of session.sets) {
+          if (set.e1rm === null) continue;
+          if (acc === null || (acc.e1rm ?? 0) < set.e1rm) acc = set;
+        }
+        return acc;
+      }, null);
+      return { exerciseId, sessions, e1rmTrend: trend, best };
+    },
   };
+
+  async function load(userId: string, workoutId: string): Promise<WorkoutRow> {
+    const workout = await repo.findById(workoutId);
+    if (!workout) throw new NotFoundError('workout', workoutId);
+    await access.assertAccess(userId, workout.athleteId);
+    return workout;
+  }
 }
 export type WorkoutService = ReturnType<typeof workoutService>;
+
+export interface StartResult {
+  workout: WorkoutRow;
+  readiness: ReadinessResult | undefined;
+  sets: SetRow[];
+}
+
+export interface CardioInput {
+  exerciseId: string;
+  minutes: number;
+  slotIndex?: number | undefined;
+  avgHr?: number | undefined;
+  maxHr?: number | undefined;
+  hrFirstHalf?: number | undefined;
+  hrSecondHalf?: number | undefined;
+  distanceM?: number | undefined;
+  avgWatts?: number | undefined;
+  rpe?: number | undefined;
+  note?: string | undefined;
+}
+
+export interface PainInput {
+  joint: string;
+  class: string;
+  severity: number;
+  exerciseId?: string | undefined;
+  exerciseSetId?: string | undefined;
+  note?: string | undefined;
+}
+
+export interface ExerciseDecision extends Decision {
+  exerciseId: string;
+  sectionType: string;
+}
+
+export interface FinishResult {
+  workout: WorkoutRow;
+  decisions: ExerciseDecision[];
+  /** True when the workout was already COMPLETED and the stored decisions came back unchanged. */
+  alreadyFinished: boolean;
+}
+
+export interface HistorySession {
+  date: string;
+  workoutId: string;
+  /** Best estimated 1RM of the session, when any set qualifies (RPE ≥ 7, ≤ 8 reps). */
+  e1rm: number | null;
+  sets: {
+    setIndex: number;
+    reps: number | null;
+    kg: number | null;
+    rpe: number | null;
+    completed: boolean;
+    e1rm: number | null;
+  }[];
+}
+
+export interface HistoryResult {
+  exerciseId: string;
+  sessions: HistorySession[];
+  e1rmTrend: { date: string; e1rm: number }[];
+  best: HistorySession['sets'][number] | null;
+}
+
+/** Applies the freeze window a hard decrease set: no programmed step while it lasts (document 06 §4). */
+function engineRule(
+  rule: SlotRule,
+  freezeUntilWeek: number | undefined,
+  weekIndex: number,
+): Parameters<typeof decide>[0]['rule'] {
+  const r = rule.progression;
+  if (r.type === 'rpe_based' && freezeUntilWeek !== undefined && weekIndex < freezeUntilWeek) {
+    return { ...r, programmedStep: false };
+  }
+  return r as Parameters<typeof decide>[0]['rule'];
+}
+
+function plannedRepsOf(rule: SlotRule): number | readonly [number, number] {
+  const reps = rule.prescription.reps;
+  if (typeof reps === 'number') return reps;
+  if (Array.isArray(reps)) return reps as [number, number];
+  return 1;
+}
+
+/**
+ * Rule F (document 06 §9) needs the old working weight, the load at the end of week 2 and how
+ * many weeks in a row landed above target. It only applies to RETURNING athletes from week 3.
+ */
+function retrainingFor(
+  pv: ParameterValues,
+  state: AssignmentState,
+  exerciseId: string,
+  planWeek: number,
+): { retraining: NonNullable<Parameters<typeof decide>[0]['retraining']> } | undefined {
+  if (pv.trainingStatus !== 'RETURNING_AFTER_BREAK' || planWeek < 3) return undefined;
+  const old = pv.oldWorkingLoads?.[exerciseId];
+  const week2Kg = state.exercises[exerciseId]?.week2Kg;
+  if (!old || week2Kg === undefined || pv.retrainingWeeks === undefined) return undefined;
+  return {
+    retraining: {
+      oldWorkingKg: old.kg,
+      week2Kg,
+      retrainingWeeks: pv.retrainingWeeks,
+      consecutiveWeeksOverTarget: state.exercises[exerciseId]?.weeksAboveTarget ?? 0,
+    },
+  };
+}
+
+/** Week of the plan (across blocks) from a block-relative week, for rules that count from day 1. */
+function planWeekOf(template: ProgramTemplate, blockId: string, weekInBlock: number): number {
+  let offset = 0;
+  for (const block of template.blocks) {
+    if (block.meta.id === blockId) return offset + weekInBlock;
+    offset += block.meta.weeks;
+  }
+  return weekInBlock;
+}
+
+function storedDecisions(state: AssignmentState, workoutId: string): ExerciseDecision[] {
+  return Object.entries(state.exercises)
+    .filter(([, e]) => e.last?.workoutId === workoutId)
+    .map(([exerciseId, e]) => ({
+      exerciseId,
+      sectionType: '',
+      action: e.last?.action ?? 'HOLD',
+      reason: e.last?.reason ?? '',
+      ...(e.nextKg !== undefined ? { nextKg: e.nextKg } : {}),
+      ...(e.targetReps !== undefined ? { targetReps: e.targetReps } : {}),
+    }));
+}
+
+function groupSessions(rows: HistorySetRow[]): HistorySession[] {
+  const byWorkout = new Map<string, HistorySession>();
+  for (const row of rows) {
+    let session = byWorkout.get(row.workoutId);
+    if (!session) {
+      session = { date: row.plannedOn, workoutId: row.workoutId, e1rm: null, sets: [] };
+      byWorkout.set(row.workoutId, session);
+    }
+    const estimate =
+      row.actualKg !== null && row.actualReps !== null && row.rpe !== null
+        ? e1rm(row.actualKg, row.actualReps, row.rpe)
+        : null;
+    session.sets.push({
+      setIndex: row.setIndex,
+      reps: row.actualReps,
+      kg: row.actualKg,
+      rpe: row.rpe,
+      completed: row.completed,
+      e1rm: estimate,
+    });
+    if (estimate !== null && (session.e1rm === null || session.e1rm < estimate))
+      session.e1rm = estimate;
+  }
+  return [...byWorkout.values()];
+}
 
 /** Plan week (1-based) → block and week within it; blocks are consecutive (document 15 §2). */
 export function locateWeek(

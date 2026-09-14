@@ -35,3 +35,40 @@ Svaka ruta prolazi guard (COM-33) i `athleteService.assertAccess`.
 2. **`sessionsPerWeekLast12 ≥ 2` bez pauze ≥ 8** ide na CONSISTENT/ADVANCED; pauza ≥ 8 ima prednost (redosled pravila).
 3. **Dodela bez datuma rođenja** daje plan bez Zone 2 pulsa (radi se po RPE 3–4, 05 §3.6). Datum rođenja je opcion na atleti; UI treba da ga traži.
 4. **Vreme između snage** u `scheduleWeek` ostaje u danima (dizajn engine §9.3).
+
+---
+
+# Deo 2 (COM-35): petlja treninga
+
+Status: implementirano 2026-09-15.
+
+```
+POST /workouts/:id/start        check-in → readiness (05 §6); status IN_PROGRESS
+PUT  /workouts/:id/sets/:setId  jedan set; idempotentno (offline retry)
+POST /workouts/:id/cardio       aerobni blok → cardio_logs
+POST /workouts/:id/pain         sirova prijava bola → pain_reports (09 §2)
+POST /workouts/:id/finish       decide() po slotu → program_assignments.state; status COMPLETED
+GET  /athletes/:id/exercises/:exerciseId/history   prošli put + e1RM trend (spec §27)
+```
+
+## 4. Odluke dela 2
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 11 | Stanje dodele ima **tipiziran oblik u engine-u** (`AssignmentState`, `readState`, `recordDecision`) sa verzijom | engine je vlasnik oblika i migrira ga pri čitanju (ADR 0012); baza ne prepisuje podatke. |
+| 12 | `finish` **ponovo razrešava sesiju** (`resolveDetailed`) da bi dobio pravilo po slotu | odluka mora da radi nad istim slotom koji je atlet video; `ResolvedSlot` ne nosi pravilo, pa `resolveDetailed` vraća oba. |
+| 13 | `currentKg` za pravilo je **stvarno korišćena težina** iz setova, a ne planirana | ako je atlet stavio drugu težinu, pravilo mora da računa od nje. |
+| 14 | Slot bez ijednog logovanog seta se **preskače** | nedodirnut warmup nije dokaz ni za ni protiv težine. |
+| 15 | `finish` je **idempotentan**: drugi poziv vraća već upisane odluke | RN aplikacija ponavlja zahtev posle gubitka mreže. |
+| 16 | Bol se prijavljuje **po vežbi**; `finish` toj vežbi šalje `pain: true` → `PAIN_FLOW` | mapiranje zgloba na vežbe traži `loadedJoints` u biblioteci (dokument 09 §11), što još ne postoji. |
+| 17 | Supstitucija kroz `PUT set` sa drugim `exerciseId` pamti `plannedExerciseId` | istorija ostaje vezana za slot, odluka ide vežbi koja je stvarno rađena (dokument 09 §7). |
+| 18 | Zamrzavanje programiranog skoka posle tvrdog smanjenja živi u stanju (`freezeStepUntilWeek`) i gasi `programmedStep` | dokument 06 §4 traži pauzu od nedelju dana; pravilo je čista funkcija, pa pamćenje ide u stanje. |
+| 19 | Pravilo F se aktivira samo kad postoje stara radna težina, `week2Kg` i status RETURNING, od nedelje 3 plana | `week2Kg` se upisuje kad se završi trening u nedelji 2 kalibracije. |
+| 20 | Istorija računa e1RM samo iz kvalifikovanih serija (RPE ≥ 7, ≤ 8 ponavljanja) | dokument 05 §3.4; serije ispod toga se prikazuju, ali ne ulaze u trend. |
+
+## 5. Šta je test otkrio
+
+Prvi pokušaj testa očekivao je da bench posle 3 × 8 @ RPE 6 dobije +2,5 kg (primer 06 §4). Dobio je **+5 kg**,
+jer je atlet RETURNING sa starom radnom težinom 90 × 5: Pravilo F veliča nedeljni korak da zatvori razliku
+`(90 − 52,5) / 10 = 3,75 → 5 kg`. Ponašanje je tačno, očekivanje u testu nije bilo. Test sada to proverava
+eksplicitno, uključujući rečenicu koju korisnik vidi ("Korak je veći jer si pre pauze dizao 90 kg").

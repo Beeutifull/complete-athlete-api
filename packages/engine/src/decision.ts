@@ -22,4 +22,10 @@ export interface Decision {
   reason: string;
   /** Set when the check-in turned an earned INCREASE into HOLD, so the UI shows both facts. */
   readinessOverrode?: 'INCREASE' | 'DECREASE' | undefined;
+  /** Average RPE of the working sets, when any was rated. */
+  avgRpe?: number | undefined;
+  /** True when that average landed above the target range; the Rule F stop counter reads it. */
+  aboveTarget?: boolean | undefined;
+  /** Calibration only: average actual RPE − planned RPE (document 05 §5). */
+  calibrationDelta?: number | undefined;
 }

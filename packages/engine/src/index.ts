@@ -3,6 +3,7 @@
  * No database, no clock, no network: the same code runs on the server and on the phone.
  * Phase 1a (COM-29): RTS/e1RM, initial loads, calibration, Rules A, B, F, decide().
  * Phase 1b (COM-30): readiness signal, Zone 2 range, week schedule, resolveSession.
+ * Phase 1b (COM-35): assignment state (loads, reasons, calibration, Rule F counters).
  */
 import { FORMAT_VERSION } from '@complete-athlete/domain';
 import { roundLoad } from './rounding.js';
@@ -28,4 +29,5 @@ export * from './rules/rule-b.js';
 export * from './rules/rule-f.js';
 export * from './schedule.js';
 export * from './session.js';
+export * from './state.js';
 export * from './zone2.js';

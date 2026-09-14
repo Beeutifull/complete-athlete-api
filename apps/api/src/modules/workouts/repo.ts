@@ -1,7 +1,7 @@
-import type { ResolvedSession } from '@complete-athlete/domain';
-import { and, eq, gte, lte } from 'drizzle-orm';
+import type { CheckIn, ResolvedSession } from '@complete-athlete/domain';
+import { and, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { exerciseSets, workouts } from '../../db/schema.js';
+import { cardioLogs, exerciseSets, painReports, workouts } from '../../db/schema.js';
 
 export interface WorkoutRow {
   id: string;
@@ -15,6 +15,7 @@ export interface WorkoutRow {
   status: string;
   startedAt: Date | null;
   finishedAt: Date | null;
+  checkIn: CheckIn | null;
 }
 
 export interface WorkoutRepo {
@@ -27,6 +28,44 @@ export interface WorkoutRepo {
     session: ResolvedSession;
   }): Promise<{ workout: WorkoutRow; plannedSets: number }>;
   countSets(workoutId: string): Promise<number>;
+
+  findById(id: string): Promise<WorkoutRow | undefined>;
+  sets(workoutId: string): Promise<SetRow[]>;
+  findSet(workoutId: string, setId: string): Promise<SetRow | undefined>;
+  updateSet(setId: string, patch: SetPatch): Promise<SetRow>;
+  start(id: string, checkIn: CheckIn | null, at: Date): Promise<WorkoutRow>;
+  finish(id: string, at: Date, note?: string | undefined): Promise<WorkoutRow>;
+  /** Marks past workouts that were never started as ABANDONED (document 07 §2: missed, not deleted). */
+  abandonStale(assignmentId: string, before: string): Promise<number>;
+  insertCardio(row: {
+    athleteId: string;
+    workoutId: string;
+    slotIndex?: number | undefined;
+    exerciseId: string;
+    performedOn: string;
+    minutes: number;
+    avgHr?: number | undefined;
+    maxHr?: number | undefined;
+    hrFirstHalf?: number | undefined;
+    hrSecondHalf?: number | undefined;
+    distanceM?: number | undefined;
+    avgWatts?: number | undefined;
+    rpe?: number | undefined;
+    note?: string | undefined;
+  }): Promise<{ id: string }>;
+  insertPain(row: {
+    athleteId: string;
+    workoutId: string;
+    exerciseSetId?: string | undefined;
+    exerciseId?: string | undefined;
+    joint: string;
+    class: string;
+    severity: number;
+    note?: string | undefined;
+  }): Promise<{ id: string }>;
+  painExerciseIds(workoutId: string): Promise<string[]>;
+  /** Logged sets of one exercise across finished workouts, newest first. */
+  history(athleteId: string, exerciseId: string, limit: number): Promise<HistorySetRow[]>;
 }
 
 const columns = {
@@ -41,6 +80,7 @@ const columns = {
   status: workouts.status,
   startedAt: workouts.startedAt,
   finishedAt: workouts.finishedAt,
+  checkIn: workouts.checkIn,
 };
 
 export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
@@ -86,6 +126,147 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         .where(eq(exerciseSets.workoutId, workoutId));
       return rows.length;
     },
+
+    async findById(id) {
+      const [row] = await db.select(columns).from(workouts).where(eq(workouts.id, id)).limit(1);
+      return row;
+    },
+    async sets(workoutId) {
+      return db
+        .select(setColumns)
+        .from(exerciseSets)
+        .where(eq(exerciseSets.workoutId, workoutId))
+        .orderBy(exerciseSets.sectionIndex, exerciseSets.slotIndex, exerciseSets.setIndex);
+    },
+    async findSet(workoutId, setId) {
+      const [row] = await db
+        .select(setColumns)
+        .from(exerciseSets)
+        .where(and(eq(exerciseSets.id, setId), eq(exerciseSets.workoutId, workoutId)))
+        .limit(1);
+      return row;
+    },
+    async updateSet(setId, patch) {
+      const [row] = await db
+        .update(exerciseSets)
+        .set({ ...patch, loggedAt: new Date() })
+        .where(eq(exerciseSets.id, setId))
+        .returning(setColumns);
+      if (!row) throw new Error('update exercise_sets returned nothing');
+      return row;
+    },
+    async start(id, checkIn, at) {
+      const [row] = await db
+        .update(workouts)
+        .set({ status: 'IN_PROGRESS', startedAt: at, checkIn, updatedAt: new Date() })
+        .where(eq(workouts.id, id))
+        .returning(columns);
+      if (!row) throw new Error('update workouts returned nothing');
+      return row;
+    },
+    async finish(id, at, note) {
+      const [row] = await db
+        .update(workouts)
+        .set({
+          status: 'COMPLETED',
+          finishedAt: at,
+          ...(note !== undefined ? { note } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(workouts.id, id))
+        .returning(columns);
+      if (!row) throw new Error('update workouts returned nothing');
+      return row;
+    },
+    async abandonStale(assignmentId, before) {
+      const rows = await db
+        .update(workouts)
+        .set({ status: 'ABANDONED', updatedAt: new Date() })
+        .where(
+          and(
+            eq(workouts.assignmentId, assignmentId),
+            eq(workouts.status, 'PLANNED'),
+            lt(workouts.plannedOn, before),
+          ),
+        )
+        .returning({ id: workouts.id });
+      return rows.length;
+    },
+    async insertCardio(row) {
+      const [inserted] = await db
+        .insert(cardioLogs)
+        .values({
+          athleteId: row.athleteId,
+          workoutId: row.workoutId,
+          slotIndex: row.slotIndex ?? null,
+          exerciseId: row.exerciseId,
+          performedOn: row.performedOn,
+          minutes: row.minutes,
+          avgHr: row.avgHr ?? null,
+          maxHr: row.maxHr ?? null,
+          hrFirstHalf: row.hrFirstHalf ?? null,
+          hrSecondHalf: row.hrSecondHalf ?? null,
+          distanceM: row.distanceM ?? null,
+          avgWatts: row.avgWatts ?? null,
+          rpe: row.rpe ?? null,
+          note: row.note ?? null,
+        })
+        .returning({ id: cardioLogs.id });
+      if (!inserted) throw new Error('insert cardio_logs returned nothing');
+      return inserted;
+    },
+    async insertPain(row) {
+      const [inserted] = await db
+        .insert(painReports)
+        .values({
+          athleteId: row.athleteId,
+          workoutId: row.workoutId,
+          exerciseSetId: row.exerciseSetId ?? null,
+          exerciseId: row.exerciseId ?? null,
+          joint: row.joint,
+          class: row.class,
+          severity: row.severity,
+          note: row.note ?? null,
+        })
+        .returning({ id: painReports.id });
+      if (!inserted) throw new Error('insert pain_reports returned nothing');
+      return inserted;
+    },
+    async painExerciseIds(workoutId) {
+      const rows = await db
+        .select({ exerciseId: painReports.exerciseId })
+        .from(painReports)
+        .where(eq(painReports.workoutId, workoutId));
+      return rows.map((r) => r.exerciseId).filter((id): id is string => id !== null);
+    },
+    async history(athleteId, exerciseId, limit) {
+      const recent = await db
+        .select({ id: workouts.id })
+        .from(workouts)
+        .where(and(eq(workouts.athleteId, athleteId), eq(workouts.status, 'COMPLETED')))
+        .orderBy(desc(workouts.plannedOn))
+        .limit(limit);
+      if (recent.length === 0) return [];
+      return db
+        .select({
+          ...setColumns,
+          plannedOn: workouts.plannedOn,
+          finishedAt: workouts.finishedAt,
+          workoutStatus: workouts.status,
+        })
+        .from(exerciseSets)
+        .innerJoin(workouts, eq(exerciseSets.workoutId, workouts.id))
+        .where(
+          and(
+            inArray(
+              exerciseSets.workoutId,
+              recent.map((r) => r.id),
+            ),
+            eq(exerciseSets.exerciseId, exerciseId),
+          ),
+        )
+        .orderBy(desc(workouts.plannedOn), exerciseSets.setIndex);
+    },
   };
 }
 
@@ -119,3 +300,73 @@ export function plannedSetRows(workoutId: string, session: ResolvedSession) {
   });
   return rows;
 }
+
+// ---------------------------------------------------------------- COM-35: the training loop
+
+export interface SetRow {
+  id: string;
+  workoutId: string;
+  sectionIndex: number;
+  slotIndex: number;
+  setIndex: number;
+  sectionType: string;
+  exerciseId: string;
+  plannedExerciseId: string | null;
+  variant: string | null;
+  plannedReps: number | null;
+  plannedKg: number | null;
+  plannedSeconds: number | null;
+  plannedMeters: number | null;
+  plannedRpeMax: number | null;
+  actualReps: number | null;
+  actualKg: number | null;
+  actualSeconds: number | null;
+  actualMeters: number | null;
+  rpe: number | null;
+  completed: boolean;
+  note: string | null;
+  loggedAt: Date | null;
+}
+
+export interface SetPatch {
+  actualReps?: number | null | undefined;
+  actualKg?: number | null | undefined;
+  actualSeconds?: number | null | undefined;
+  actualMeters?: number | null | undefined;
+  rpe?: number | null | undefined;
+  completed?: boolean | undefined;
+  note?: string | null | undefined;
+  exerciseId?: string | undefined;
+  plannedExerciseId?: string | null | undefined;
+}
+
+export interface HistorySetRow extends SetRow {
+  plannedOn: string;
+  finishedAt: Date | null;
+  workoutStatus: string;
+}
+
+export const setColumns = {
+  id: exerciseSets.id,
+  workoutId: exerciseSets.workoutId,
+  sectionIndex: exerciseSets.sectionIndex,
+  slotIndex: exerciseSets.slotIndex,
+  setIndex: exerciseSets.setIndex,
+  sectionType: exerciseSets.sectionType,
+  exerciseId: exerciseSets.exerciseId,
+  plannedExerciseId: exerciseSets.plannedExerciseId,
+  variant: exerciseSets.variant,
+  plannedReps: exerciseSets.plannedReps,
+  plannedKg: exerciseSets.plannedKg,
+  plannedSeconds: exerciseSets.plannedSeconds,
+  plannedMeters: exerciseSets.plannedMeters,
+  plannedRpeMax: exerciseSets.plannedRpeMax,
+  actualReps: exerciseSets.actualReps,
+  actualKg: exerciseSets.actualKg,
+  actualSeconds: exerciseSets.actualSeconds,
+  actualMeters: exerciseSets.actualMeters,
+  rpe: exerciseSets.rpe,
+  completed: exerciseSets.completed,
+  note: exerciseSets.note,
+  loggedAt: exerciseSets.loggedAt,
+};

@@ -1,11 +1,57 @@
-import { ResolvedSession } from '@complete-athlete/domain';
+import { CheckIn, ResolvedSession, Rpe, SnakeId } from '@complete-athlete/domain';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { ErrorResponse } from '../../lib/errors.js';
-import type { WorkoutService } from './service.js';
+import type { SetRow } from './repo.js';
+import type { HistoryResult, WorkoutService } from './service.js';
 
 const Weekday = z.enum(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
+
+const WorkoutSummary = z.object({
+  id: z.uuid(),
+  status: z.string(),
+  sessionId: z.string(),
+  plannedOn: z.iso.date(),
+  startedAt: z.iso.datetime().nullable(),
+  finishedAt: z.iso.datetime().nullable(),
+});
+
+const SetResponse = z.object({
+  id: z.uuid(),
+  sectionIndex: z.number().int(),
+  slotIndex: z.number().int(),
+  setIndex: z.number().int(),
+  sectionType: z.string(),
+  exerciseId: SnakeId,
+  plannedExerciseId: SnakeId.nullable(),
+  variant: z.string().nullable(),
+  plannedReps: z.number().int().nullable(),
+  plannedKg: z.number().nullable(),
+  plannedSeconds: z.number().int().nullable(),
+  plannedMeters: z.number().int().nullable(),
+  plannedRpeMax: z.number().nullable(),
+  actualReps: z.number().int().nullable(),
+  actualKg: z.number().nullable(),
+  actualSeconds: z.number().int().nullable(),
+  actualMeters: z.number().int().nullable(),
+  rpe: z.number().nullable(),
+  completed: z.boolean(),
+  note: z.string().nullable(),
+  loggedAt: z.iso.datetime().nullable(),
+});
+
+const DecisionResponse = z.object({
+  exerciseId: SnakeId,
+  sectionType: z.string(),
+  action: z.enum(['INCREASE', 'HOLD', 'DECREASE', 'CALIBRATE', 'DELOAD', 'PAIN_FLOW', 'DEFER']),
+  nextKg: z.number().optional(),
+  targetReps: z.array(z.number().int()).optional(),
+  reason: z.string(),
+  readinessOverrode: z.enum(['INCREASE', 'DECREASE']).optional(),
+  avgRpe: z.number().optional(),
+  volumeFactorToday: z.number().optional(),
+});
 
 export const TodayResponse = z.object({
   date: z.iso.date(),
@@ -38,15 +84,19 @@ export const TodayResponse = z.object({
   plannedSets: z.number().int(),
 });
 
+const WorkoutParams = z.object({ id: z.uuid() });
+
 export async function workoutRoutes(app: FastifyInstance, service: WorkoutService): Promise<void> {
-  app.withTypeProvider<ZodTypeProvider>().get(
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+
+  typed.get(
     '/athletes/:id/workouts/today',
     {
       schema: {
         tags: ['workouts'],
         summary:
           'Today’s session resolved for the athlete; creates the planned workout once per date',
-        params: z.object({ id: z.uuid() }),
+        params: WorkoutParams,
         querystring: z.object({ date: z.iso.date().optional() }),
         response: {
           200: TodayResponse,
@@ -60,19 +110,255 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
     },
     async (request) => {
       const r = await service.today(request.user.id, request.params.id, request.query.date);
+      return { ...r, workout: r.workout ? toWorkout(r.workout) : null };
+    },
+  );
+
+  typed.post(
+    '/workouts/:id/start',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary:
+          'Start the session; the optional check-in decides today’s readiness (document 05 §6)',
+        params: WorkoutParams,
+        body: z.object({ checkIn: CheckIn.optional() }),
+        response: {
+          200: z.object({
+            workout: WorkoutSummary,
+            readiness: z
+              .object({
+                score: z.number().int(),
+                signal: z.enum(['NORMAL', 'NO_INCREASE', 'REDUCED']),
+                pain: z.boolean(),
+                volumeFactor: z.number(),
+                rpeDelta: z.number(),
+                swapSuggested: z.boolean(),
+                reason: z.string(),
+              })
+              .optional(),
+            sets: z.array(SetResponse),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+          409: ErrorResponse,
+        },
+      },
+    },
+    async (request) => {
+      const r = await service.start(request.user.id, request.params.id, request.body.checkIn);
+      return { workout: toWorkout(r.workout), readiness: r.readiness, sets: r.sets.map(toSet) };
+    },
+  );
+
+  typed.put(
+    '/workouts/:id/sets/:setId',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Log one set; idempotent, so an offline retry is safe',
+        params: WorkoutParams.extend({ setId: z.uuid() }),
+        body: z.object({
+          actualReps: z.number().int().min(0).max(200).nullable().optional(),
+          actualKg: z.number().min(0).max(700).nullable().optional(),
+          actualSeconds: z.number().int().min(0).max(36_000).nullable().optional(),
+          actualMeters: z.number().int().min(0).max(100_000).nullable().optional(),
+          rpe: Rpe.nullable().optional(),
+          completed: z.boolean().optional(),
+          note: z.string().max(500).nullable().optional(),
+          /** Substitution (document 09): the slot keeps its planned exercise for history. */
+          exerciseId: SnakeId.optional(),
+        }),
+        response: {
+          200: SetResponse,
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+          409: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      toSet(
+        await service.logSet(
+          request.user.id,
+          request.params.id,
+          request.params.setId,
+          request.body,
+        ),
+      ),
+  );
+
+  typed.post(
+    '/workouts/:id/cardio',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Log the aerobic block of the session (minutes, heart rate, drift inputs)',
+        params: WorkoutParams,
+        body: z.object({
+          exerciseId: SnakeId,
+          minutes: z.number().int().min(1).max(600),
+          slotIndex: z.number().int().min(0).optional(),
+          avgHr: z.number().int().min(30).max(230).optional(),
+          maxHr: z.number().int().min(30).max(230).optional(),
+          hrFirstHalf: z.number().int().min(30).max(230).optional(),
+          hrSecondHalf: z.number().int().min(30).max(230).optional(),
+          distanceM: z.number().int().min(0).optional(),
+          avgWatts: z.number().int().min(0).max(2000).optional(),
+          rpe: z.number().min(0).max(10).optional(),
+          note: z.string().max(500).optional(),
+        }),
+        response: {
+          201: z.object({ id: z.uuid() }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(await service.logCardio(request.user.id, request.params.id, request.body)),
+  );
+
+  typed.post(
+    '/workouts/:id/pain',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Report pain during the session (document 09 §2); the exercise stops progressing',
+        params: WorkoutParams,
+        body: z.object({
+          joint: z.string().min(1).max(40),
+          class: z.enum([
+            'NORMALAN_NAPOR',
+            'DOMS',
+            'NELAGODNOST',
+            'BOL_U_ZGLOBU',
+            'OSTAR_ILI_NEOBICAN',
+          ]),
+          severity: z.number().int().min(0).max(10),
+          exerciseId: SnakeId.optional(),
+          exerciseSetId: z.uuid().optional(),
+          note: z.string().max(500).optional(),
+        }),
+        response: {
+          201: z.object({ id: z.uuid() }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(await service.reportPain(request.user.id, request.params.id, request.body)),
+  );
+
+  typed.post(
+    '/workouts/:id/finish',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary:
+          'Finish the session; the engine decides the next prescription per exercise (document 06)',
+        params: WorkoutParams,
+        body: z.object({ note: z.string().max(1000).optional() }),
+        response: {
+          200: z.object({
+            workout: WorkoutSummary,
+            decisions: z.array(DecisionResponse),
+            alreadyFinished: z.boolean(),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) => {
+      const r = await service.finish(request.user.id, request.params.id, request.body.note);
       return {
-        ...r,
-        workout: r.workout
-          ? {
-              id: r.workout.id,
-              status: r.workout.status,
-              sessionId: r.workout.sessionId,
-              plannedOn: r.workout.plannedOn,
-              startedAt: r.workout.startedAt?.toISOString() ?? null,
-              finishedAt: r.workout.finishedAt?.toISOString() ?? null,
-            }
-          : null,
+        workout: toWorkout(r.workout),
+        decisions: r.decisions,
+        alreadyFinished: r.alreadyFinished,
       };
     },
   );
+
+  typed.get(
+    '/athletes/:id/exercises/:exerciseId/history',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'What the athlete did last time for this exercise, with the e1RM trend (spec §27)',
+        params: z.object({ id: z.uuid(), exerciseId: SnakeId }),
+        querystring: z.object({ limit: z.coerce.number().int().min(1).max(50).default(10) }),
+        response: {
+          200: HistoryResponse,
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request): Promise<HistoryResult> =>
+      service.history(
+        request.user.id,
+        request.params.id,
+        request.params.exerciseId,
+        request.query.limit,
+      ),
+  );
 }
+
+const HistorySet = z.object({
+  setIndex: z.number().int(),
+  reps: z.number().int().nullable(),
+  kg: z.number().nullable(),
+  rpe: z.number().nullable(),
+  completed: z.boolean(),
+  e1rm: z.number().nullable(),
+});
+
+const HistoryResponse = z.object({
+  exerciseId: SnakeId,
+  sessions: z.array(
+    z.object({
+      date: z.iso.date(),
+      workoutId: z.uuid(),
+      e1rm: z.number().nullable(),
+      sets: z.array(HistorySet),
+    }),
+  ),
+  e1rmTrend: z.array(z.object({ date: z.iso.date(), e1rm: z.number() })),
+  best: HistorySet.nullable(),
+});
+
+const toWorkout = (w: {
+  id: string;
+  status: string;
+  sessionId: string;
+  plannedOn: string;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}) => ({
+  id: w.id,
+  status: w.status,
+  sessionId: w.sessionId,
+  plannedOn: w.plannedOn,
+  startedAt: w.startedAt?.toISOString() ?? null,
+  finishedAt: w.finishedAt?.toISOString() ?? null,
+});
+
+const toSet = (s: SetRow) => ({ ...s, loggedAt: s.loggedAt?.toISOString() ?? null });
