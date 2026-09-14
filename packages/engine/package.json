@@ -21,5 +21,8 @@
   "sideEffects": false,
   "dependencies": {
     "@complete-athlete/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@complete-athlete/seed": "workspace:*"
   }
 }

@@ -1,7 +1,8 @@
 /**
  * @complete-athlete/engine — pure functions implementing the training rules (documents 05, 06).
  * No database, no clock, no network: the same code runs on the server and on the phone.
- * Phase 1a (COM-29): RTS/e1RM, initial loads, calibration, Rule A, Rule B, decide().
+ * Phase 1a (COM-29): RTS/e1RM, initial loads, calibration, Rules A, B, F, decide().
+ * Phase 1b (COM-30): readiness signal, Zone 2 range, week schedule, resolveSession.
  */
 import { FORMAT_VERSION } from '@complete-athlete/domain';
 import { roundLoad } from './rounding.js';
@@ -17,9 +18,13 @@ export * from './calibration.js';
 export * from './decide.js';
 export * from './decision.js';
 export * from './loads.js';
+export * from './readiness.js';
+export * from './resolve.js';
 export * from './rounding.js';
 export * from './rts.js';
 export * from './rules/rule-a.js';
 export * from './rules/rule-b.js';
 export * from './rules/rule-f.js';
+export * from './schedule.js';
 export * from './session.js';
+export * from './zone2.js';

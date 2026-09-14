@@ -34,6 +34,9 @@ export const ResolvedSlot = z.object({
   meters: z.number().positive().optional(),
   minutes: z.number().positive().optional(),
   loadKg: z.number().nonnegative().optional(),
+  /** Dose is per side (unilateral exercises: "8 / noga"). */
+  perSide: z.boolean().optional(),
+  /** Load is per hand (carries, dumbbells). */
   perHand: z.boolean().optional(),
   rpeTarget: z.object({ min: Rpe.optional(), max: Rpe.optional() }).optional(),
   restSec: z.number().int().nonnegative().optional(),

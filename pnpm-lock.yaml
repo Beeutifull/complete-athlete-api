@@ -87,6 +87,10 @@ importers:
       '@complete-athlete/domain':
         specifier: workspace:*
         version: link:../domain
+    devDependencies:
+      '@complete-athlete/seed':
+        specifier: workspace:*
+        version: link:../seed
 
   packages/seed:
     dependencies:

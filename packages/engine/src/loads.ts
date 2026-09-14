@@ -27,6 +27,8 @@ export interface InitialLoadInput {
   step: Step;
   /** Last ramp weight, used only when e1rm is null (week 1 = × 0.90). */
   lastRampKg?: number | undefined;
+  /** Plan's `weeks[].loadFactor` for protected statuses in weeks 1–2; defaults to 0.90 / 0.95 (document 05 §4.2). */
+  loadFactor?: number | undefined;
   rounding?: RoundingOptions | undefined;
 }
 
@@ -36,6 +38,8 @@ export interface InitialLoad {
   basis: 'e1rm' | 'ramp' | 'none';
   /** Fraction of e1RM used, for the "source" line the app shows (document 15 §6). */
   factor: number | null;
+  /** Week multiplier applied on top of pct (0.90 / 0.95 / plan value), null when none. */
+  weekFactor: number | null;
 }
 
 /**
@@ -48,22 +52,33 @@ export function initialLoad(input: InitialLoadInput): InitialLoad {
   if (input.e1rm === null) {
     if (input.week === 1 && input.lastRampKg !== undefined) {
       const raw = input.lastRampKg * 0.9;
-      return { kg: roundLoad(raw, increment), rawKg: raw, basis: 'ramp', factor: null };
+      return {
+        kg: roundLoad(raw, increment),
+        rawKg: raw,
+        basis: 'ramp',
+        factor: null,
+        weekFactor: 0.9,
+      };
     }
-    return { kg: null, rawKg: null, basis: 'none', factor: null };
+    return { kg: null, rawKg: null, basis: 'none', factor: null, weekFactor: null };
   }
   let factor: number;
   if (PROTECTED.has(input.status)) {
     // Document 05 §4.2 writes pct(r, 6) because Block 1 main lifts target RPE 6; the pulldown
     // example in §8 (target 7 → pct(10, 7) × 0.90 = 43.5) shows the intent is pct(r, target).
-    if (input.week === 1) factor = pct(input.reps, input.targetRpe) * 0.9;
-    else if (input.week === 2) factor = pct(input.reps, input.targetRpe) * 0.95;
+    if (input.week === 1) factor = pct(input.reps, input.targetRpe) * (input.loadFactor ?? 0.9);
+    else if (input.week === 2)
+      factor = pct(input.reps, input.targetRpe) * (input.loadFactor ?? 0.95);
     else factor = pct(input.reps, input.targetRpe);
   } else if (input.week === 1) factor = pct(input.reps, input.targetRpe - 1);
   else if (input.week === 2) factor = pct(input.reps, input.targetRpe - 0.5);
   else factor = pct(input.reps, input.targetRpe);
+  const weekFactor =
+    PROTECTED.has(input.status) && input.week <= 2
+      ? (input.loadFactor ?? (input.week === 1 ? 0.9 : 0.95))
+      : null;
   const raw = input.e1rm * factor;
-  return { kg: roundLoad(raw, increment), rawKg: raw, basis: 'e1rm', factor };
+  return { kg: roundLoad(raw, increment), rawKg: raw, basis: 'e1rm', factor, weekFactor };
 }
 
 /** Reps and target RPE to use for the load formula, from a slot's prescription and rule. */

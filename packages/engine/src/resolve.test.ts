@@ -1,0 +1,300 @@
+import { join } from 'node:path';
+import { indexExercises, type ParameterValues, type ResolvedSlot } from '@complete-athlete/domain';
+import { checkSeed } from '@complete-athlete/seed';
+import { readSeedDir } from '@complete-athlete/seed/fs';
+import { describe, expect, it } from 'vitest';
+import { flagMatches, resolveSession } from './resolve.js';
+
+const seed = checkSeed(readSeedDir(join(import.meta.dirname, '..', '..', '..', 'seed'))).seed;
+if (!seed) throw new Error('seed invalid');
+const template = seed.programs[0];
+if (!template) throw new Error('no program');
+const exercises = indexExercises(seed.exercises);
+
+/** Reference athlete (document 05 §8). */
+const reference: ParameterValues = {
+  e1rm: { back_squat: 103, romanian_deadlift: 98, bench_press: 83, lat_pulldown: 74 },
+  zone2: { hrFloor: 110, hrCeiling: 129, hrMax: 184, restingHr: 60, hrSource: 'wearable' },
+  flags: {
+    mobility: ['ankle_l', 'ankle_asym', 'step_down_l'],
+    restrictions: ['acl_left'],
+    clinicianClearance: ['strength'],
+  },
+  skillLevels: { pull_up: 5, hang: 2, l_sit: 2, dip: 1 },
+  trainingStatus: 'RETURNING_AFTER_BREAK',
+};
+
+const resolve = (
+  week: number,
+  sessionId: string,
+  pv: ParameterValues = reference,
+  state?: Parameters<typeof resolveSession>[0]['athlete']['state'],
+) =>
+  resolveSession({
+    template,
+    blockId: 'block_1',
+    weekIndex: week,
+    sessionId,
+    date: '2026-09-14',
+    athlete: { parameterValues: pv, exercises, state },
+  });
+
+const slot = (session: ReturnType<typeof resolve>, id: string, type?: string): ResolvedSlot => {
+  const found = session.sections
+    .filter((s) => type === undefined || s.type === type)
+    .flatMap((s) => s.slots)
+    .find((s) => s.exerciseId === id);
+  if (!found) throw new Error(`slot ${id} missing`);
+  return found;
+};
+
+describe('document 15 §6: block 1, week 1, session A for the reference athlete', () => {
+  const a = resolve(1, 'A');
+
+  it('carries the template reference and the CALIBRATION phase', () => {
+    expect(a.date).toBe('2026-09-14');
+    expect(a.template).toEqual({
+      program: 'hybrid_return_foundation_v1',
+      block: 'block_1',
+      week: 1,
+      session: 'A',
+    });
+    expect(a.phase).toBe('CALIBRATION');
+    expect(a.sections.map((s) => s.type)).toEqual([
+      'WARMUP',
+      'MAIN_STRENGTH',
+      'ACCESSORY',
+      'ZONE_2',
+      'COOLDOWN',
+    ]);
+  });
+
+  it('warmup: general bike, the standard items, and the ankle-flag items appended', () => {
+    const ids = a.sections[0]?.slots.map((s) => s.exerciseId);
+    expect(ids).toEqual([
+      'bike',
+      'bodyweight_squat',
+      'reverse_lunge',
+      'hip_hinge_drill',
+      'arm_circles',
+      'band_pull_apart',
+      'scapular_pull_up',
+      'deep_squat_hold',
+      'knee_to_wall',
+      'calf_raise',
+    ]);
+    expect(a.sections[0]?.slots[0]).toMatchObject({
+      exerciseId: 'bike',
+      minutes: 5,
+      rpeTarget: { min: 2, max: 3 },
+    });
+    expect(a.sections[0]?.slots[2]).toMatchObject({
+      exerciseId: 'reverse_lunge',
+      reps: 8,
+      perSide: true,
+    });
+    expect(a.sections[0]?.slots[7]).toMatchObject({ exerciseId: 'deep_squat_hold', seconds: 30 });
+  });
+
+  it('back squat: heels elevated (ankle flag, week ≤ 2), 3 × 6 at 67.5 kg, RPE ≤ 5, source line, ACL note', () => {
+    expect(slot(a, 'back_squat')).toMatchObject({
+      variant: 'heels_elevated',
+      sets: 3,
+      reps: 6,
+      loadKg: 67.5,
+      rpeTarget: { max: 5 },
+      restSec: 150,
+      source: 'e1RM 103 × 0.739 × 0.90',
+    });
+    expect(slot(a, 'back_squat').aclNote).toMatch(/30°/);
+  });
+
+  it('bench 3 × 8 at 50, RDL 2 × 8 at 60 with tempo, pulldown 3 × 8–10 at 45 (pin), row without a load', () => {
+    expect(slot(a, 'bench_press')).toMatchObject({
+      sets: 3,
+      reps: 8,
+      loadKg: 50,
+      rpeTarget: { max: 5 },
+      restSec: 120,
+      source: 'e1RM 83 × 0.680 × 0.90',
+    });
+    expect(slot(a, 'bench_press').aclNote).toBeUndefined();
+    expect(slot(a, 'romanian_deadlift')).toMatchObject({
+      sets: 2,
+      reps: 8,
+      loadKg: 60,
+      tempo: '1-0-3',
+    });
+    expect(slot(a, 'lat_pulldown')).toMatchObject({
+      sets: 3,
+      reps: [8, 10],
+      loadKg: 45,
+      rpeTarget: { max: 7 },
+    });
+    expect(slot(a, 'seated_cable_row').loadKg).toBeUndefined();
+    expect(slot(a, 'seated_cable_row').rpeTarget).toEqual({ max: 7 });
+  });
+
+  it('farmer carry per hand in meters; Zone 2 bike 10 min in the athlete’s HR window', () => {
+    expect(slot(a, 'farmer_carry')).toMatchObject({ sets: 3, meters: 30, perHand: true });
+    expect(slot(a, 'bike', 'ZONE_2')).toMatchObject({
+      minutes: 10,
+      hr: [110, 129],
+      rpeTarget: { min: 3, max: 4 },
+    });
+  });
+
+  it('cooldown from the shared definition ends with the dead hang', () => {
+    const cool = a.sections[4]?.slots ?? [];
+    expect(cool.map((s) => s.exerciseId)).toEqual([
+      'deep_squat_hold',
+      'hip_flexor_stretch',
+      'hamstring_stretch',
+      'knee_to_wall',
+      'dead_hang',
+    ]);
+    expect(cool[0]).toMatchObject({ sets: 2, seconds: 30 });
+    expect(cool[3]).toMatchObject({ variant: 'static', perSide: true, seconds: 45 });
+  });
+});
+
+describe('weeks 2 and 3', () => {
+  it('week 2: × 0.95 loads, RPE ≤ 6, heels still elevated; week 3: full target, no heels, [6, 7]', () => {
+    const w2 = slot(resolve(2, 'A'), 'back_squat');
+    expect(w2).toMatchObject({
+      loadKg: 72.5,
+      rpeTarget: { max: 6 },
+      variant: 'heels_elevated',
+      source: 'e1RM 103 × 0.739 × 0.95',
+    });
+    const w3 = slot(resolve(3, 'A'), 'back_squat');
+    expect(w3).toMatchObject({
+      loadKg: 75,
+      rpeTarget: { min: 6, max: 7 },
+      source: 'e1RM 103 × 0.739',
+    });
+    expect(w3.variant).toBeUndefined();
+    expect(slot(resolve(3, 'A'), 'lat_pulldown').rpeTarget).toEqual({ max: 8 });
+    expect(slot(resolve(3, 'A'), 'bike', 'ZONE_2').minutes).toBe(15);
+  });
+
+  it('week 5: +1 set on MAIN_STRENGTH, 4 skill sets in B, pull-up replaces pulldown for level ≥ 6', () => {
+    expect(slot(resolve(5, 'A'), 'back_squat').sets).toBe(4);
+    expect(slot(resolve(5, 'A'), 'romanian_deadlift').sets).toBe(2);
+    expect(slot(resolve(5, 'B'), 'pull_up').sets).toBe(4);
+    expect(slot(resolve(4, 'B'), 'pull_up').sets).toBe(3);
+    const level6 = { ...reference, skillLevels: { ...reference.skillLevels, pull_up: 6 } };
+    expect(resolve(5, 'A', level6).sections[2]?.slots.map((s) => s.exerciseId)).toContain(
+      'pull_up',
+    );
+    expect(resolve(4, 'A', level6).sections[2]?.slots.map((s) => s.exerciseId)).not.toContain(
+      'pull_up',
+    );
+  });
+});
+
+describe('a different athlete: no ACL flag, squat e1RM 140 (document 15 §6, second example)', () => {
+  const other: ParameterValues = {
+    e1rm: { back_squat: 140 },
+    flags: { mobility: [], restrictions: [], clinicianClearance: [] },
+    skillLevels: {},
+    trainingStatus: 'RETURNING_AFTER_BREAK',
+  };
+  it('92.5 kg, no heels_elevated, no aclNote, no ankle items in the warmup', () => {
+    const a = resolve(1, 'A', other);
+    const squat = slot(a, 'back_squat');
+    expect(squat).toMatchObject({ loadKg: 92.5, source: 'e1RM 140 × 0.739 × 0.90' });
+    expect(squat.variant).toBeUndefined();
+    expect(squat.aclNote).toBeUndefined();
+    expect(a.sections[0]?.slots.map((s) => s.exerciseId)).not.toContain('knee_to_wall');
+    expect(slot(a, 'bike', 'ZONE_2').hr).toBeUndefined();
+  });
+
+  it('deep squat LIMITED swaps the squat for a goblet squat in weeks 1–2 only', () => {
+    const limited = { ...other, flags: { ...other.flags, mobility: ['deep_squat'] } };
+    const w1 = resolve(1, 'A', limited).sections[1]?.slots[0];
+    expect(w1).toMatchObject({
+      exerciseId: 'goblet_squat',
+      variant: 'heels_elevated',
+      reps: [8, 12],
+      rpeTarget: { max: 7 },
+    });
+    expect(resolve(3, 'A', limited).sections[1]?.slots[0]?.exerciseId).toBe('back_squat');
+  });
+
+  it('shoulder LIMITED turns the overhead press into a landmine press in B', () => {
+    const shoulder = { ...other, flags: { ...other.flags, mobility: ['shoulder'] } };
+    const b = resolve(1, 'B', shoulder);
+    expect(b.sections[2]?.slots.map((s) => s.exerciseId)).toEqual([
+      'split_squat',
+      'landmine_press',
+    ]);
+    expect(slot(b, 'split_squat').perSide).toBe(true);
+  });
+});
+
+describe('state, mobility variants, gates and equipment', () => {
+  it('the last engine decision wins over the assessment load', () => {
+    const a = resolve(3, 'A', reference, { loads: { back_squat: 80 } });
+    expect(slot(a, 'back_squat')).toMatchObject({
+      loadKg: 80,
+      source: 'poslednja odluka engine-a',
+    });
+  });
+
+  it('mobility alternates A (odd weeks) and B (even weeks) via refEvenWeeks', () => {
+    expect(resolve(1, 'Z').sections[1]?.slots[0]?.exerciseId).toBe('knee_to_wall');
+    expect(resolve(2, 'Z').sections[1]?.slots[0]?.exerciseId).toBe('calf_raise');
+    expect(resolve(1, 'Z').sections[0]?.slots[0]).toMatchObject({
+      exerciseId: 'bike',
+      minutes: 30,
+      hr: [110, 129],
+    });
+  });
+
+  it('block 2: trap-bar deadlift falls back to the RDL when the gym has no trap bar', () => {
+    const withBar = resolveSession({
+      template,
+      blockId: 'block_2',
+      weekIndex: 1,
+      sessionId: 'A',
+      date: '2026-11-02',
+      athlete: { parameterValues: reference, exercises },
+    });
+    expect(withBar.sections[1]?.slots.map((s) => s.exerciseId)).toContain('trap_bar_deadlift');
+    const noBar = resolveSession({
+      template,
+      blockId: 'block_2',
+      weekIndex: 1,
+      sessionId: 'A',
+      date: '2026-11-02',
+      athlete: { parameterValues: reference, exercises, state: { missingEquipment: ['trap_bar'] } },
+    });
+    expect(noBar.sections[1]?.slots.map((s) => s.exerciseId)).toContain('romanian_deadlift');
+    expect(noBar.sections[1]?.slots.map((s) => s.exerciseId)).not.toContain('trap_bar_deadlift');
+    expect(noBar.sections[1]?.slots[0]).toMatchObject({
+      exerciseId: 'back_squat',
+      reps: 5,
+      rpeTarget: { min: 7, max: 7.5 },
+    });
+  });
+
+  it('rejects an unknown block or session with a clear error', () => {
+    expect(() => resolve(1, 'X')).toThrow(/session 'X'/);
+    expect(() =>
+      resolveSession({
+        template,
+        blockId: 'nope',
+        weekIndex: 1,
+        sessionId: 'A',
+        date: '2026-09-14',
+        athlete: { parameterValues: reference, exercises },
+      }),
+    ).toThrow(/block 'nope'/);
+  });
+
+  it('flagMatches handles a|b alternatives', () => {
+    expect(flagMatches('ankle_l|ankle_r', new Set(['ankle_r']))).toBe(true);
+    expect(flagMatches('ankle_l|ankle_r', new Set(['hinge']))).toBe(false);
+  });
+});
