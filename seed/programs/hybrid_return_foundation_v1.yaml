@@ -183,8 +183,8 @@ blocks:
       - { metric: newLimitedFlags, op: "==", value: 0 }
       - { metric: painFlagsActive, op: "==", value: 0 }
     weeks:
-      - { index: 1, phase: CALIBRATION, loadFactor: 0.90, rpeCap: 5, zone2Minutes: { A: 10, Z: 30, C: 20 } }
-      - { index: 2, phase: CALIBRATION, loadFactor: 0.95, rpeCap: 6, zone2Minutes: { A: 15, Z: 35, C: 20 } }
+      - { index: 1, phase: CALIBRATION, loadFactor: 0.90, rpeCap: 5, accessoryRpeCap: 7, zone2Minutes: { A: 10, Z: 30, C: 20 } }
+      - { index: 2, phase: CALIBRATION, loadFactor: 0.95, rpeCap: 6, accessoryRpeCap: 7, zone2Minutes: { A: 15, Z: 35, C: 20 } }
       - { index: 3, phase: PROGRESSION, zone2Minutes: { A: 15, Z: 40, C: 25 } }
       - { index: 4, phase: PROGRESSION, zone2Minutes: { A: 15, Z: 45, C: 30 }, retest: [knee_to_wall, step_down] }
       - { index: 5, phase: CONSOLIDATION, setsDelta: { MAIN_STRENGTH: 1 }, skillSets: 4, zone2Minutes: { A: 15, Z: 50, C: 30, W: 30 } }

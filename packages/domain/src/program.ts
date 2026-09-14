@@ -204,7 +204,10 @@ export const WeekOverride = z.object({
   index: z.number().int().positive(),
   phase: Phase,
   loadFactor: z.number().gt(0).max(1).optional(),
+  /** Caps the target RPE of rpe_based slots this week (document 15 §3.4). */
   rpeCap: Rpe.optional(),
+  /** Caps maxRpe of accessory (double/duration progression) slots this week (document 08 §2: 7 in weeks 1–2). */
+  accessoryRpeCap: Rpe.optional(),
   lastSetRpeCap: Rpe.optional(),
   setsDelta: z.partialRecord(SectionType, z.number().int()).optional(),
   skillSets: z.number().int().positive().optional(),

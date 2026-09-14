@@ -115,3 +115,49 @@ regularan ishod rampe ("kalibracija se odlaže za nedelju 1").
   ispod RPE 7 i iznad 8 ponavljanja.
 - Kalibracija: sve četiri grane pseudo-koda, cap +6%, završetak posle dve sesije u ±0,5.
 - `decide()`: 100% grana (coverage prag u `vitest.config.ts`), uključujući pain, deload, readiness i DEFER.
+
+---
+
+# Engine faza 1b (COM-30): check-in, Zone 2, raspored, resolveSession
+
+Status: implementirano 2026-09-14 u PR-u; tumačenja u §9 traže potvrdu.
+
+## 7. Moduli
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `readiness.ts` | `readinessSignal(checkIn, { previousReduced })` → `NORMAL / NO_INCREASE / REDUCED`, `volumeFactor`, `rpeDelta`, `swapSuggested`, `pain` | 05 §6 |
+| `zone2.ts` | `zone2Range({ age, restingHr, observedMaxHr })`, `hrDriftPct`, `driftAdjustment`, `applyDrift` | 05 §3.6, §4.3 |
+| `schedule.ts` | `scheduleWeek({ order, dayMapping, strengthSessions, today, done, lastStrengthDay, carryOverMax, dropPriority })` → `planned`, `next`, `carryOver`, `dropped` | 07 §2 |
+| `resolve.ts` | `resolveSession({ template, blockId, weekIndex, sessionId, date, athlete })` → `ResolvedSession` (domain tip) | 15 §5–§6 |
+
+`resolveSession` je jedino mesto gde se šablon i atlet sreću: primenjuje `weeks[]` (faza, `setsDelta`, `skillSets`,
+`zone2Minutes`, `rpeCap`, `accessoryRpeCap`, `loadFactor`), `shared` reference sa A/B varijantom po parnosti nedelje,
+šest uslova iz `overrides[].when`, `addIf`, ACL napomene iz biblioteke, i težinu: poslednja odluka engine-a ako
+postoji, inače `initialLoad` iz e1RM.
+
+## 8. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | `ResolvedSlot` dobio `perSide` | "8 / noga" i "45 s / strana" nisu mogli da se prikažu; `perHand` (carry) je već postojao. |
+| 2 | `WeekOverride.accessoryRpeCap` | dokument 08 §2: pomoćne vežbe maxRpe 7 u nedeljama 1–2, 8 posle; plan to nije mogao da izrazi, a primer 15 §6 pokazuje `maxRpe: 7` za pulldown u nedelji 1. Seed: nedelje 1–2 = 7. |
+| 3 | `rpeCap` ispod donje granice opsega → `{ max: cap }` bez `min` | primer 15 §6: `rpeTarget: "≤5"`. Nedelja 2 (cap 6, opseg [6, 7]) → `{ min: 6, max: 6 }`. |
+| 4 | Težina: poslednja odluka engine-a (`state.loads`) ima prednost nad e1RM formulom | posle prve sesije e1RM više nije najbolja informacija; kalibracija i pravila jesu (05 §5). |
+| 5 | `weeks[].loadFactor` iz plana ulazi u `initialLoad` umesto fiksnih 0,90 / 0,95 kad postoji | plan je podatak (dokument 01); validator pravilo 5 već garantuje ≤ 0,90 u nedelji 1. |
+| 6 | Deljene sekcije: `seconds: [20, 30]` se prikazuje kao gornja granica (30) | `ResolvedSlot.seconds` je broj; korisniku je cilj gornja granica. |
+| 7 | GATED vežba za atletu sa ACL flagom se izbacuje iz sesije i kad bi override to pokušao | odbrana u dubinu iznad validatora (dokument 10 §1). |
+| 8 | Raspored: sesija se ne pomera **pre** svog dana dok je nedelja na kursu; posle propuštenog dana sledeći slobodan dan uzima sledeću u redu; snaga ≥ 2 dana razmaka; Z/R mogu na dan snage samo kad drugačije ne staju; ≤ `carryOverMax` snage prelazi u sledeću nedelju, ostalo ispada po `dropPriority` | 07 §2 doslovno; "48 h" je modelovano kao 2 kalendarska dana. |
+| 9 | Zone 2 bez pulsmetra: `hr` se ne prikazuje, ostaje RPE 3–4 | 05 §3.6 (`hrSource: none`). |
+
+## 9. Tumačenja za potvrdu
+
+1. **Primer 15 §6 ne može bajt-za-bajt**: warmup je tamo skraćen prozom ("bike 5min, …"), `hr: [110, 125]` je ilustracija
+   (izračunati opseg iz istog dokumenta je 110–129), a `loadKg: 20` za farmer carry nema izvor (nema e1RM). Test proverava
+   svaki broj koji dokument izvodi iz pravila; za carry `loadKg` ostaje prazan dok atlet ne unese prvu težinu.
+2. **`accessoryRpeCap` je novo polje formata** (minor verzija formata ostaje 0.1.0 jer je opciono). Dokument 15 §3.4
+   dobija red; upisano u §10 dokumenta 15.
+3. **48 h = 2 kalendarska dana** (ponedeljak → sreda). Sat u danu se ne prati; ako treniraš ponedeljak uveče i sredu
+   ujutru, to je 36 h. Alternativa je vreme u satima iz istorije treninga; ostavljeno za COM-34 gde vreme postoji.
+4. **REDUCED dva dana zaredom** daje `swapSuggested`; sam raspored ne menja `resolveSession` nego pozivalac (COM-34)
+   koji bira Z umesto A/B/C i pomera snagu.

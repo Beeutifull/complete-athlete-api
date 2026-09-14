@@ -1,0 +1,321 @@
+import type {
+  Exercise,
+  ExerciseSlot,
+  ParameterValues,
+  ProgramTemplate,
+  ResolvedSection,
+  ResolvedSession,
+  ResolvedSlot,
+  SharedSection,
+  SharedSlot,
+  SlotOverride,
+  WeekOverride,
+} from '@complete-athlete/domain';
+import { initialLoad, loadTargets } from './loads.js';
+import type { RoundingOptions } from './rounding.js';
+
+export interface AthleteState {
+  /** Last engine decision per exercise (nextKg); wins over the assessment-derived load. */
+  loads?: Readonly<Record<string, number>> | undefined;
+  openGates?: readonly string[] | undefined;
+  missingEquipment?: readonly string[] | undefined;
+}
+
+export interface AthleteContext {
+  parameterValues: ParameterValues;
+  exercises: ReadonlyMap<string, Exercise>;
+  state?: AthleteState | undefined;
+  rounding?: RoundingOptions | undefined;
+}
+
+export interface ResolveInput {
+  template: ProgramTemplate;
+  blockId: string;
+  /** Week within the block, 1-based (docs/design/database.md: block-relative). */
+  weekIndex: number;
+  sessionId: string;
+  /** Calendar date the session is planned for (YYYY-MM-DD). */
+  date: string;
+  athlete: AthleteContext;
+}
+
+/**
+ * Template + athlete → the session the app shows (document 15 §5–§6). Pure: every input is a
+ * value, so the same call runs on the phone. Applies the week override, shared sections
+ * (with odd/even variant), the six override conditions, ACL notes, and derives loads from the
+ * last engine decision or the assessment (document 05 §4.2).
+ */
+export function resolveSession(input: ResolveInput): ResolvedSession {
+  const block = input.template.blocks.find((b) => b.meta.id === input.blockId);
+  if (!block)
+    throw new RangeError(`block '${input.blockId}' not in template ${input.template.meta.id}`);
+  const session = block.sessions.find((s) => s.meta.id === input.sessionId);
+  if (!session) throw new RangeError(`session '${input.sessionId}' not in block ${input.blockId}`);
+  const week = block.weeks.find((w) => w.index === input.weekIndex);
+  const ctx: Ctx = {
+    input,
+    week,
+    flags: new Set([
+      ...input.athlete.parameterValues.flags.mobility,
+      ...input.athlete.parameterValues.flags.restrictions,
+      ...input.athlete.parameterValues.flags.clinicianClearance,
+    ]),
+    aclRestricted: input.athlete.parameterValues.flags.restrictions.some((f) =>
+      f.startsWith('acl_'),
+    ),
+  };
+
+  const sections: ResolvedSection[] = session.sections.map((section) => {
+    if (section.ref !== undefined) {
+      const key =
+        section.refEvenWeeks !== undefined && input.weekIndex % 2 === 0
+          ? section.refEvenWeeks
+          : section.ref;
+      const shared = input.template.shared[key];
+      if (!shared) throw new RangeError(`shared section '${key}' missing`);
+      return { type: section.type, slots: resolveShared(shared, ctx) };
+    }
+    const slots: ResolvedSlot[] = [];
+    for (const slot of section.slots ?? []) {
+      const resolved = resolveSlot(slot, section.type, ctx);
+      if (resolved) slots.push(resolved);
+    }
+    for (const item of section.addIf) {
+      if (flagMatches(item.flag, ctx.flags)) slots.push(sharedSlotToResolved(item.slot, ctx));
+    }
+    return { type: section.type, slots };
+  });
+
+  return {
+    date: input.date,
+    template: {
+      program: input.template.meta.id,
+      block: block.meta.id,
+      week: input.weekIndex,
+      session: session.meta.id,
+    },
+    phase: week?.phase ?? 'PROGRESSION',
+    sections,
+  };
+}
+
+interface Ctx {
+  input: ResolveInput;
+  week: WeekOverride | undefined;
+  flags: ReadonlySet<string>;
+  aclRestricted: boolean;
+}
+
+/** `a|b` means any of the flags (document 12 §4.4). */
+export function flagMatches(flag: string, flags: ReadonlySet<string>): boolean {
+  return flag.split('|').some((f) => flags.has(f));
+}
+
+function resolveShared(shared: SharedSection, ctx: Ctx): ResolvedSlot[] {
+  const out: ResolvedSlot[] = [];
+  if (shared.general) out.push(sharedSlotToResolved(shared.general, ctx));
+  for (const slot of shared.slots) out.push(sharedSlotToResolved(slot, ctx));
+  for (const c of shared.conditional) {
+    if (flagMatches(c.flag, ctx.flags))
+      for (const slot of c.slots) out.push(sharedSlotToResolved(slot, ctx));
+  }
+  return out;
+}
+
+function sharedSlotToResolved(slot: SharedSlot, ctx: Ctx): ResolvedSlot {
+  const exercise = ctx.input.athlete.exercises.get(slot.exerciseId);
+  const seconds = Array.isArray(slot.seconds) ? slot.seconds[1] : slot.seconds;
+  return {
+    exerciseId: slot.exerciseId,
+    ...(slot.variant !== undefined ? { variant: slot.variant } : {}),
+    sets: slot.sets,
+    ...(slot.reps !== undefined ? { reps: slot.reps } : {}),
+    ...(seconds !== undefined ? { seconds } : {}),
+    ...(slot.minutes !== undefined ? { minutes: slot.minutes } : {}),
+    ...(slot.perSide ? { perSide: true } : {}),
+    ...(slot.tempo !== undefined ? { tempo: slot.tempo } : {}),
+    ...(slot.rpe !== undefined ? { rpeTarget: { min: slot.rpe[0], max: slot.rpe[1] } } : {}),
+    ...(slot.why !== undefined ? { why: slot.why } : {}),
+    ...(aclNoteFor(exercise, ctx) ? { aclNote: aclNoteFor(exercise, ctx) as string } : {}),
+  };
+}
+
+function aclNoteFor(exercise: Exercise | undefined, ctx: Ctx): string | undefined {
+  if (!exercise || !ctx.aclRestricted) return undefined;
+  return exercise.aclClassification === 'CONDITIONAL' ? exercise.aclNote : undefined;
+}
+
+/** Applies every matching override in order; later ones win (document 15 §3.5). */
+export function applyOverrides(slot: ExerciseSlot, ctx: Ctx): ExerciseSlot {
+  let merged: ExerciseSlot = slot;
+  for (const override of slot.overrides) {
+    if (!conditionHolds(override, ctx)) continue;
+    const set = override.set;
+    merged = {
+      exerciseId: set.exerciseId ?? merged.exerciseId,
+      ...(set.variant !== undefined
+        ? { variant: set.variant }
+        : merged.variant !== undefined
+          ? { variant: merged.variant }
+          : {}),
+      prescription: set.prescription ?? merged.prescription,
+      progression: set.progression ?? merged.progression,
+      alternatives: set.alternatives ?? merged.alternatives,
+      overrides: [],
+    };
+  }
+  return merged;
+}
+
+function conditionHolds(override: SlotOverride, ctx: Ctx): boolean {
+  const when = override.when;
+  const pv = ctx.input.athlete.parameterValues;
+  const state = ctx.input.athlete.state;
+  if (when.flag !== undefined && !flagMatches(when.flag, ctx.flags)) return false;
+  if (when.weekLte !== undefined && !(ctx.input.weekIndex <= when.weekLte)) return false;
+  if (when.weekGte !== undefined && !(ctx.input.weekIndex >= when.weekGte)) return false;
+  if (when.status !== undefined && pv.trainingStatus !== when.status) return false;
+  if (when.skillLevelGte !== undefined) {
+    for (const [skill, level] of Object.entries(when.skillLevelGte)) {
+      if ((pv.skillLevels[skill] ?? 0) < level) return false;
+    }
+  }
+  if (when.gateOpen !== undefined && !(state?.openGates ?? []).includes(when.gateOpen))
+    return false;
+  if (
+    when.equipmentMissing !== undefined &&
+    !(state?.missingEquipment ?? []).includes(when.equipmentMissing)
+  )
+    return false;
+  return true;
+}
+
+function resolveSlot(
+  raw: ExerciseSlot,
+  sectionType: ResolvedSection['type'],
+  ctx: Ctx,
+): ResolvedSlot | null {
+  const slot = applyOverrides(raw, ctx);
+  const exercise = ctx.input.athlete.exercises.get(slot.exerciseId);
+  if (!exercise) throw new RangeError(`exercise '${slot.exerciseId}' missing from the library`);
+  // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)
+  if (ctx.aclRestricted && exercise.aclClassification === 'GATED') return null;
+
+  const p = slot.prescription;
+  const rule = slot.progression;
+  const week = ctx.week;
+  const pv = ctx.input.athlete.parameterValues;
+
+  let sets = p.sets + (week?.setsDelta?.[sectionType] ?? 0);
+  if (sectionType === 'SKILL' && week?.skillSets !== undefined) sets = week.skillSets;
+
+  const minutes = typeof p.minutes === 'object' ? weekMinutes(p.minutes.fromWeek, ctx) : p.minutes;
+
+  const rpeTarget = resolveRpeTarget(p, rule, week);
+
+  const { loadKg, source } = resolveLoad(slot, exercise, ctx);
+
+  const hr =
+    p.hr && pv.zone2 ? ([pv.zone2.hrFloor, pv.zone2.hrCeiling] as [number, number]) : undefined;
+  const aclNote = aclNoteFor(exercise, ctx);
+  const perHand =
+    exercise.pattern === 'CARRY' &&
+    (exercise.stepMode === 'pair' || exercise.equipment.includes('dumbbell'));
+
+  return {
+    exerciseId: slot.exerciseId,
+    ...(slot.variant !== undefined ? { variant: slot.variant } : {}),
+    sets,
+    ...(p.reps !== undefined ? { reps: p.reps } : {}),
+    ...(p.seconds !== undefined ? { seconds: p.seconds } : {}),
+    ...(p.meters !== undefined ? { meters: p.meters } : {}),
+    ...(minutes !== undefined ? { minutes } : {}),
+    ...(loadKg !== undefined ? { loadKg } : {}),
+    ...(p.perSide ? { perSide: true } : {}),
+    ...(perHand ? { perHand: true } : {}),
+    ...(rpeTarget ? { rpeTarget } : {}),
+    ...(p.restSec !== undefined ? { restSec: p.restSec } : {}),
+    ...(p.tempo !== undefined ? { tempo: p.tempo } : {}),
+    ...(hr ? { hr } : {}),
+    ...(source !== undefined ? { source } : {}),
+    ...(aclNote !== undefined ? { aclNote } : {}),
+    why: p.why,
+  };
+}
+
+function weekMinutes(ref: string, ctx: Ctx): number {
+  const [table, sessionId] = ref.split('.');
+  if (table !== 'zone2Minutes' || !sessionId)
+    throw new RangeError(`unsupported minutes reference '${ref}'`);
+  const minutes = ctx.week?.zone2Minutes?.[sessionId];
+  if (minutes === undefined) {
+    throw new RangeError(
+      `week ${ctx.input.weekIndex} of ${ctx.input.blockId} has no zone2Minutes for session ${sessionId}`,
+    );
+  }
+  return minutes;
+}
+
+/**
+ * Target RPE for the slot this week: rpe_based ranges are capped by `rpeCap` (week 1: "≤ 5"),
+ * accessory maxRpe by `accessoryRpeCap` (document 08 §2: 7 in weeks 1–2).
+ */
+export function resolveRpeTarget(
+  p: ExerciseSlot['prescription'],
+  rule: ExerciseSlot['progression'],
+  week: WeekOverride | undefined,
+): ResolvedSlot['rpeTarget'] {
+  if (rule.type === 'rpe_based') {
+    const [min, max] = p.rpe ?? rule.targetRpe;
+    if (week?.rpeCap !== undefined && week.rpeCap < max) {
+      return week.rpeCap < min ? { max: week.rpeCap } : { min, max: week.rpeCap };
+    }
+    return { min, max };
+  }
+  if (rule.type === 'aerobic_zone2' || rule.type === 'vo2_interval') {
+    return p.rpe ? { min: p.rpe[0], max: p.rpe[1] } : undefined;
+  }
+  const maxRpe =
+    p.maxRpe ??
+    ('maxRpe' in rule && typeof rule.maxRpe === 'number' ? rule.maxRpe : undefined) ??
+    (p.rpe ? p.rpe[1] : undefined);
+  if (maxRpe === undefined) return p.rpe ? { min: p.rpe[0], max: p.rpe[1] } : undefined;
+  const capped =
+    week?.accessoryRpeCap !== undefined ? Math.min(maxRpe, week.accessoryRpeCap) : maxRpe;
+  return { max: capped };
+}
+
+function resolveLoad(
+  slot: ExerciseSlot,
+  exercise: Exercise,
+  ctx: Ctx,
+): { loadKg: number | undefined; source: string | undefined } {
+  const stateLoad = ctx.input.athlete.state?.loads?.[slot.exerciseId];
+  if (stateLoad !== undefined) return { loadKg: stateLoad, source: 'poslednja odluka engine-a' };
+  const rule = slot.progression;
+  if (rule.type !== 'rpe_based' && rule.type !== 'double_progression')
+    return { loadKg: undefined, source: undefined };
+  const e1rm = ctx.input.athlete.parameterValues.e1rm[slot.exerciseId];
+  if (e1rm === undefined) return { loadKg: undefined, source: undefined };
+  const targets = loadTargets(slot.prescription, rule);
+  if (!targets) return { loadKg: undefined, source: undefined };
+  const load = initialLoad({
+    e1rm,
+    reps: targets.reps,
+    targetRpe: targets.targetRpe,
+    status: ctx.input.athlete.parameterValues.trainingStatus,
+    week: ctx.input.weekIndex,
+    step: { mode: exercise.stepMode, kg: exercise.stepKg },
+    loadFactor: ctx.week?.loadFactor,
+    rounding: ctx.input.athlete.rounding,
+  });
+  if (load.kg === null || load.factor === null) return { loadKg: undefined, source: undefined };
+  const pctPart = (load.weekFactor !== null ? load.factor / load.weekFactor : load.factor).toFixed(
+    3,
+  );
+  const source =
+    load.weekFactor !== null
+      ? `e1RM ${e1rm} × ${pctPart} × ${load.weekFactor.toFixed(2)}`
+      : `e1RM ${e1rm} × ${pctPart}`;
+  return { loadKg: load.kg, source };
+}
