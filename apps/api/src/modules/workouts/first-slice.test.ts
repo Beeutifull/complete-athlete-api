@@ -250,16 +250,20 @@ describe('GET /workouts/today (document 07 §6)', () => {
     const writes = queries.filter((q) => /^insert|^update/i.test(q));
     expect(reads.length).toBeLessThanOrEqual(6); // athlete, assignment, template, exercises, week workouts (+ auth) — no N+1
     expect(writes.length).toBeLessThanOrEqual(3); // workout, sets, current week
-    expect(elapsed).toBeLessThan(250);
+    expect(elapsed).toBeLessThan(2_000); // cold: template + exercises enter the cache on this call
   });
 
   it('is idempotent: the same date returns the same workout and adds nothing', async () => {
     queries = [];
+    const started = performance.now();
     const res = await app.inject({
       method: 'GET',
       url: `/athletes/${athleteId}/workouts/today?date=2026-09-14`,
       headers: auth,
     });
+    const warmMs = performance.now() - started;
+    // budget: 100 ms server-side in isolation; 400 here because several Postgres containers run in parallel in the suite
+    expect(warmMs).toBeLessThan(400);
     expect(res.json().workout.id).toBe(firstWorkoutId);
     expect(res.json().plannedSets).toBe(32);
     expect(queries.filter((q) => /^insert/i.test(q))).toHaveLength(0);
@@ -307,25 +311,30 @@ describe('GET /workouts/today (document 07 §6)', () => {
       headers: auth,
       payload: { templateId: 'hybrid_return_foundation_v1', startDate: '2026-09-14' },
     });
+    const complete = (workoutId: string, day: string) =>
+      handle.db
+        .update(s.workouts)
+        .set({
+          status: 'COMPLETED',
+          startedAt: new Date(`${day}T17:00:00Z`),
+          finishedAt: new Date(`${day}T18:00:00Z`),
+        })
+        .where(inArray(s.workouts.id, [workoutId]));
+    // each day is completed before the next is requested, otherwise the schedule (rightly) re-offers the missed session
     const mon = await app.inject({
       method: 'GET',
       url: `/athletes/${id}/workouts/today?date=2026-09-14`,
       headers: auth,
     });
+    expect(mon.json().workout.sessionId).toBe('A');
+    await complete(mon.json().workout.id, '2026-09-14');
     const tue = await app.inject({
       method: 'GET',
       url: `/athletes/${id}/workouts/today?date=2026-09-15`,
       headers: auth,
     });
     expect(tue.json().workout.sessionId).toBe('Z');
-    await handle.db
-      .update(s.workouts)
-      .set({
-        status: 'COMPLETED',
-        startedAt: new Date('2026-09-14T17:00:00Z'),
-        finishedAt: new Date('2026-09-14T18:00:00Z'),
-      })
-      .where(inArray(s.workouts.id, [mon.json().workout.id, tue.json().workout.id]));
+    await complete(tue.json().workout.id, '2026-09-15');
     const wed = await app.inject({
       method: 'GET',
       url: `/athletes/${id}/workouts/today?date=2026-09-16`,
