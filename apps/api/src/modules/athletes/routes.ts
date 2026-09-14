@@ -1,7 +1,9 @@
+import { AthleteProfile } from '@complete-athlete/domain';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { ErrorResponse } from '../../lib/errors.js';
+import type { AthleteRow } from './repo.js';
 import type { AthleteService } from './service.js';
 
 export const AthleteResponse = z.object({
@@ -12,12 +14,62 @@ export const AthleteResponse = z.object({
   heightCm: z.number().int().nullable(),
   timezone: z.string(),
   trainingStatus: z.string().nullable(),
+  profile: AthleteProfile,
   createdAt: z.iso.datetime(),
 });
 
-/** Read-only for now; POST /athletes and the assessment/assignment flow arrive with COM-34. */
+const CreateAthleteBody = z.object({
+  displayName: z.string().min(1).max(80),
+  sex: z.enum(['M', 'F', 'other']).optional(),
+  birthDate: z.iso.date().optional(),
+  heightCm: z.number().int().min(100).max(250).optional(),
+  /** IANA zone, e.g. Europe/Belgrade; "today" is computed in it. */
+  timezone: z.string().min(1),
+  profile: AthleteProfile.optional(),
+});
+
+export const toAthleteResponse = (a: AthleteRow) => ({
+  id: a.id,
+  displayName: a.displayName,
+  sex: a.sex,
+  birthDate: a.birthDate,
+  heightCm: a.heightCm,
+  timezone: a.timezone,
+  trainingStatus: a.trainingStatus,
+  profile: AthleteProfile.parse(a.profile),
+  createdAt: a.createdAt.toISOString(),
+});
+
 export async function athleteRoutes(app: FastifyInstance, service: AthleteService): Promise<void> {
-  app.withTypeProvider<ZodTypeProvider>().get(
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+
+  typed.get(
+    '/athletes',
+    {
+      schema: {
+        tags: ['athletes'],
+        summary: 'Athletes owned by the signed-in user',
+        response: { 200: z.array(AthleteResponse), 401: ErrorResponse },
+      },
+    },
+    async (request) => (await service.list(request.user.id)).map(toAthleteResponse),
+  );
+
+  typed.post(
+    '/athletes',
+    {
+      schema: {
+        tags: ['athletes'],
+        summary: 'Create an athlete (profile from spec §5) owned by the signed-in user',
+        body: CreateAthleteBody,
+        response: { 201: AthleteResponse, 400: ErrorResponse, 401: ErrorResponse },
+      },
+    },
+    async (request, reply) =>
+      reply.code(201).send(toAthleteResponse(await service.create(request.user.id, request.body))),
+  );
+
+  typed.get(
     '/athletes/:id',
     {
       schema: {
@@ -32,9 +84,6 @@ export async function athleteRoutes(app: FastifyInstance, service: AthleteServic
         },
       },
     },
-    async (request) => {
-      const { userId: _owner, ...athlete } = await service.get(request.user.id, request.params.id);
-      return { ...athlete, createdAt: athlete.createdAt.toISOString() };
-    },
+    async (request) => toAthleteResponse(await service.get(request.user.id, request.params.id)),
   );
 }
