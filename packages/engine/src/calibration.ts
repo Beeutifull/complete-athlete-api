@@ -58,6 +58,7 @@ export function calibrationStep(input: CalibrationInput): CalibrationResult {
       action: 'CALIBRATE',
       nextKg: next,
       delta,
+      calibrationDelta: delta,
       freeze: true,
       freezeProgrammedStepWeeks: 1,
       reason: `Serija na RPE ${fmt(s.maxRpe ?? 9)} u kalibraciji je predaleko. Spuštamo na ${fmt(next ?? cur)} kg i zamrzavamo skok do sledeće nedelje.`,
@@ -70,6 +71,7 @@ export function calibrationStep(input: CalibrationInput): CalibrationResult {
       action: 'CALIBRATE',
       nextKg: next,
       delta,
+      calibrationDelta: delta,
       freeze: false,
       reason: `Prosek RPE ${fmt(s.avgRpe)} uz plan ${fmt(input.plannedRpe)}: lakše za ${fmt(Math.abs(delta))}. Sledeći put ${fmt(next ?? cur)} kg (+${fmt((factor - 1) * 100)}%).`,
     };
@@ -80,6 +82,7 @@ export function calibrationStep(input: CalibrationInput): CalibrationResult {
       action: 'CALIBRATE',
       nextKg: next,
       delta,
+      calibrationDelta: delta,
       freeze: false,
       reason: `Prosek RPE ${fmt(s.avgRpe)} uz plan ${fmt(input.plannedRpe)}: teže za ${fmt(delta)}. Sledeći put ${fmt(next ?? cur)} kg (−4%).`,
     };

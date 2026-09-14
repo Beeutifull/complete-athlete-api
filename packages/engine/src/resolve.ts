@@ -45,7 +45,41 @@ export interface ResolveInput {
  * (with odd/even variant), the six override conditions, ACL notes, and derives loads from the
  * last engine decision or the assessment (document 05 §4.2).
  */
+/** Position of a slot inside a resolved session: which section, which slot in it. */
+export interface SlotPosition {
+  sectionIndex: number;
+  slotIndex: number;
+}
+
+/** What `finish` needs to run the rules again: the merged slot behind each resolved position. */
+export interface SlotRule extends SlotPosition {
+  exerciseId: string;
+  sectionType: ResolvedSection['type'];
+  prescription: ExerciseSlot['prescription'];
+  progression: ExerciseSlot['progression'];
+  /** Load the plan prescribed for this session, when it could be derived. */
+  plannedKg: number | undefined;
+}
+
+export interface ResolvedDetail {
+  session: ResolvedSession;
+  /** Only slots that came from the template (shared warmup/cooldown items have no rule). */
+  slotRules: SlotRule[];
+}
+
+/**
+ * Template + athlete → the session the app shows (document 15 §5–§6). Pure: every input is a
+ * value, so the same call runs on the phone.
+ */
 export function resolveSession(input: ResolveInput): ResolvedSession {
+  return resolveDetailed(input).session;
+}
+
+/**
+ * Same resolution, plus the progression rule behind every resolved slot. `POST /workouts/:id/finish`
+ * uses it so the rules run against exactly the slots the athlete saw.
+ */
+export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   const block = input.template.blocks.find((b) => b.meta.id === input.blockId);
   if (!block)
     throw new RangeError(`block '${input.blockId}' not in template ${input.template.meta.id}`);
@@ -65,7 +99,8 @@ export function resolveSession(input: ResolveInput): ResolvedSession {
     ),
   };
 
-  const sections: ResolvedSection[] = session.sections.map((section) => {
+  const slotRules: SlotRule[] = [];
+  const sections: ResolvedSection[] = session.sections.map((section, sectionIndex) => {
     if (section.ref !== undefined) {
       const key =
         section.refEvenWeeks !== undefined && input.weekIndex % 2 === 0
@@ -77,8 +112,19 @@ export function resolveSession(input: ResolveInput): ResolvedSession {
     }
     const slots: ResolvedSlot[] = [];
     for (const slot of section.slots ?? []) {
-      const resolved = resolveSlot(slot, section.type, ctx);
-      if (resolved) slots.push(resolved);
+      const merged = applyOverrides(slot, ctx);
+      const resolved = resolveMergedSlot(merged, section.type, ctx);
+      if (!resolved) continue;
+      slotRules.push({
+        sectionIndex,
+        slotIndex: slots.length,
+        exerciseId: merged.exerciseId,
+        sectionType: section.type,
+        prescription: merged.prescription,
+        progression: merged.progression,
+        plannedKg: resolved.loadKg,
+      });
+      slots.push(resolved);
     }
     for (const item of section.addIf) {
       if (flagMatches(item.flag, ctx.flags)) slots.push(sharedSlotToResolved(item.slot, ctx));
@@ -87,15 +133,18 @@ export function resolveSession(input: ResolveInput): ResolvedSession {
   });
 
   return {
-    date: input.date,
-    template: {
-      program: input.template.meta.id,
-      block: block.meta.id,
-      week: input.weekIndex,
-      session: session.meta.id,
+    session: {
+      date: input.date,
+      template: {
+        program: input.template.meta.id,
+        block: block.meta.id,
+        week: input.weekIndex,
+        session: session.meta.id,
+      },
+      phase: week?.phase ?? 'PROGRESSION',
+      sections,
     },
-    phase: week?.phase ?? 'PROGRESSION',
-    sections,
+    slotRules,
   };
 }
 
@@ -190,12 +239,11 @@ function conditionHolds(override: SlotOverride, ctx: Ctx): boolean {
   return true;
 }
 
-function resolveSlot(
-  raw: ExerciseSlot,
+function resolveMergedSlot(
+  slot: ExerciseSlot,
   sectionType: ResolvedSection['type'],
   ctx: Ctx,
 ): ResolvedSlot | null {
-  const slot = applyOverrides(raw, ctx);
   const exercise = ctx.input.athlete.exercises.get(slot.exerciseId);
   if (!exercise) throw new RangeError(`exercise '${slot.exerciseId}' missing from the library`);
   // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)

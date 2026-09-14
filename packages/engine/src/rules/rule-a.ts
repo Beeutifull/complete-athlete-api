@@ -32,6 +32,14 @@ export interface RuleASession {
  * Below target: +2% per 0.5 RPE on top of the step, capped at maxIncreasePct.
  */
 export function ruleA(params: RuleAParams, session: RuleASession): Decision {
+  const decision = ruleACore(params, session);
+  const { avgRpe } = summarize(session.sets, session.plannedReps);
+  if (avgRpe === undefined) return decision;
+  // Rule F (document 06 §9) stops after three weeks whose average landed above the target range.
+  return { ...decision, avgRpe, aboveTarget: avgRpe > params.targetRpe[1] };
+}
+
+function ruleACore(params: RuleAParams, session: RuleASession): Decision {
   const [min, max] = params.targetRpe;
   const decreasePct = params.decreasePct ?? 4;
   const maxIncreasePct = params.maxIncreasePct ?? 6;

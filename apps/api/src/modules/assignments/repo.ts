@@ -28,7 +28,9 @@ export interface AssignmentRepo {
     dayMapping: Record<string, string>;
   }): Promise<AssignmentRow>;
   active(athleteId: string): Promise<AssignmentRow | undefined>;
+  findById(id: string): Promise<AssignmentRow | undefined>;
   setCurrentWeek(id: string, week: number): Promise<void>;
+  saveState(id: string, state: unknown, stateVersion: number): Promise<void>;
 }
 
 const columns = {
@@ -65,6 +67,20 @@ export function drizzleAssignmentRepo(db: Db): AssignmentRepo {
         )
         .limit(1);
       return row;
+    },
+    async findById(id) {
+      const [row] = await db
+        .select(columns)
+        .from(programAssignments)
+        .where(eq(programAssignments.id, id))
+        .limit(1);
+      return row;
+    },
+    async saveState(id, state, stateVersion) {
+      await db
+        .update(programAssignments)
+        .set({ state: state as Record<string, unknown>, stateVersion, updatedAt: new Date() })
+        .where(eq(programAssignments.id, id));
     },
     async setCurrentWeek(id, week) {
       await db
