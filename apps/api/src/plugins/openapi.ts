@@ -21,6 +21,12 @@ export async function registerOpenApi(app: FastifyInstance, info: BuildInfo): Pr
         { name: 'health', description: 'Liveness and build information' },
         { name: 'auth', description: 'Accounts, tokens, sign-in methods' },
         { name: 'athletes', description: 'Athletes owned by the signed-in user' },
+        {
+          name: 'assessments',
+          description: 'Assessments (document 05) and derived plan parameters',
+        },
+        { name: 'assignments', description: 'Program template assigned to an athlete' },
+        { name: 'workouts', description: 'Resolved sessions and training history' },
         { name: 'exercises', description: 'Exercise library (document 10), read-only' },
       ],
       components: {

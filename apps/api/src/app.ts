@@ -6,6 +6,13 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { buildInfo } from './build-info.js';
 import { DEV_JWT_SECRET } from './config.js';
 import type { Db } from './db/client.js';
+import { contentCache } from './lib/content.js';
+import { drizzleAssessmentRepo } from './modules/assessments/repo.js';
+import { assessmentRoutes } from './modules/assessments/routes.js';
+import { assessmentService } from './modules/assessments/service.js';
+import { drizzleAssignmentRepo } from './modules/assignments/repo.js';
+import { assignmentRoutes } from './modules/assignments/routes.js';
+import { assignmentService } from './modules/assignments/service.js';
 import { drizzleAthleteRepo } from './modules/athletes/repo.js';
 import { athleteRoutes } from './modules/athletes/routes.js';
 import { athleteService } from './modules/athletes/service.js';
@@ -21,6 +28,9 @@ import {
 import { exerciseRoutes } from './modules/exercises/routes.js';
 import { exerciseService } from './modules/exercises/service.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { drizzleWorkoutRepo } from './modules/workouts/repo.js';
+import { workoutRoutes } from './modules/workouts/routes.js';
+import { workoutService } from './modules/workouts/service.js';
 import { registerAuthGuard } from './plugins/auth-guard.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { registerOpenApi } from './plugins/openapi.js';
@@ -115,8 +125,23 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     });
     await exerciseRoutes(instance, exerciseService(exerciseRepo));
     if (options.db) {
-      await authRoutes(instance, authService(drizzleAuthRepo(options.db), tokens));
-      await athleteRoutes(instance, athleteService(drizzleAthleteRepo(options.db)));
+      const db = options.db;
+      const content = contentCache(db);
+      const athleteRepo = drizzleAthleteRepo(db);
+      const athletes = athleteService(athleteRepo);
+      const assessmentRepo = drizzleAssessmentRepo(db);
+      const assignmentRepo = drizzleAssignmentRepo(db);
+      await authRoutes(instance, authService(drizzleAuthRepo(db), tokens));
+      await athleteRoutes(instance, athletes);
+      await assessmentRoutes(instance, assessmentService(assessmentRepo, athleteRepo, athletes));
+      await assignmentRoutes(
+        instance,
+        assignmentService(assignmentRepo, assessmentRepo, content, athletes),
+      );
+      await workoutRoutes(
+        instance,
+        workoutService(drizzleWorkoutRepo(db), assignmentRepo, content, athletes),
+      );
     }
   });
 

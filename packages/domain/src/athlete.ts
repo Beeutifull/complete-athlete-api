@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SnakeId, TestResult, TrainingStatus } from './enums.js';
+import { Equipment, SnakeId, TestResult, TrainingStatus } from './enums.js';
 import { SemVerString, SessionId, Weekday } from './program.js';
 import { Rpe } from './progression.js';
 
@@ -72,6 +72,10 @@ export const Assessment = z.object({
     weightKg: z.number().positive(),
     waistCm: z.number().positive(),
     circumferences: z.record(z.string(), z.number().positive()).optional(),
+    /** Morning resting heart rate; needed for the Karvonen bound of the Zone 2 ceiling (document 05 §4.3). */
+    restingHr: z.number().int().min(30).max(120).optional(),
+    /** Highest heart rate a wearable has recorded; raises HRmax above the Tanaka estimate. */
+    observedMaxHr: z.number().int().min(100).max(230).optional(),
   }),
   movement: MovementScreen,
   strength: z.array(StrengthCalibration),
@@ -91,6 +95,10 @@ export const Assessment = z.object({
       sessionsPerWeekLast12: z.number().int().min(0).max(7),
       breakWeeks: z.number().int().nonnegative(),
       clinicianClearance: z.array(z.string()).default([]),
+      /** Working weights before the break, per exercise (document 05 §3.1); feeds Rule F. */
+      oldWorkingLoads: z
+        .record(SnakeId, z.object({ kg: z.number().positive(), reps: z.number().int().positive() }))
+        .optional(),
     })
     .optional(),
 });
@@ -141,3 +149,15 @@ export const ProgramAssignment = z.object({
   state: z.record(z.string(), z.unknown()).default({}),
 });
 export type ProgramAssignment = z.infer<typeof ProgramAssignment>;
+
+/** Athlete profile stored as jsonb on `athletes.profile` (spec §5). Restrictions carry flags like `acl_left`. */
+export const AthleteProfile = z.object({
+  goals: z.array(z.string()).default([]),
+  equipment: z.array(Equipment).default([]),
+  /** Flags the plan reacts to (document 15 §3.2 restrictions): acl_left, acl_right, … */
+  restrictions: z.array(z.string()).default([]),
+  /** Free-text injuries/diagnoses from the questionnaire (document 05 §3.1). */
+  injuries: z.array(z.string()).default([]),
+});
+export type AthleteProfile = z.infer<typeof AthleteProfile>;
+export type AthleteProfileInput = z.input<typeof AthleteProfile>;
