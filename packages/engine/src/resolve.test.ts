@@ -298,3 +298,66 @@ describe('state, mobility variants, gates and equipment', () => {
     expect(flagMatches('ankle_l|ankle_r', new Set(['hinge']))).toBe(false);
   });
 });
+
+describe('live safety parameters (COM-47)', () => {
+  /** The athlete said "no injuries" at the start; the assignment froze that. */
+  const healthy: ParameterValues = {
+    e1rm: { back_squat: 140 },
+    flags: { mobility: [], restrictions: [], clinicianClearance: [] },
+    skillLevels: {},
+    trainingStatus: 'RETURNING_AFTER_BREAK',
+  };
+  const live = (over: Parameters<typeof resolveSession>[0]['athlete']['live']) =>
+    resolveSession({
+      template,
+      blockId: 'block_1',
+      weekIndex: 5,
+      sessionId: 'A',
+      date: '2026-10-12',
+      athlete: { parameterValues: healthy, exercises, live: over },
+    });
+  const ids = (session: ReturnType<typeof resolveSession>) =>
+    session.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+
+  it('an ACL restriction added later applies immediately, without touching the assignment', () => {
+    const before = live(undefined);
+    expect(
+      before.sections.flatMap((s) => s.slots).find((s) => s.exerciseId === 'back_squat')?.aclNote,
+    ).toBeUndefined();
+    const after = live({ restrictions: ['acl_left'] });
+    const squat = after.sections.flatMap((s) => s.slots).find((s) => s.exerciseId === 'back_squat');
+    expect(squat?.aclNote).toMatch(/30°/);
+  });
+
+  it('a pain flag marks the exercise and offers the plan’s substitutes', () => {
+    const session = live({ painfulExerciseIds: ['back_squat'] });
+    const squat = session.sections
+      .flatMap((s) => s.slots)
+      .find((s) => s.exerciseId === 'back_squat');
+    expect(squat?.painFlag).toBe(true);
+    expect(squat?.alternatives?.map((a) => a.exerciseId)).toContain('front_squat');
+    const bench = session.sections
+      .flatMap((s) => s.slots)
+      .find((s) => s.exerciseId === 'bench_press');
+    expect(bench?.painFlag).toBeUndefined();
+  });
+
+  it('a knee red flag removes every lower-body item, warmup included, and keeps the bike', () => {
+    const session = live({ redFlagJoints: ['knee_l'] });
+    const present = ids(session);
+    for (const blocked of [
+      'back_squat',
+      'romanian_deadlift',
+      'farmer_carry',
+      'bodyweight_squat',
+      'reverse_lunge',
+      'deep_squat_hold',
+    ]) {
+      expect(present, blocked).not.toContain(blocked);
+    }
+    expect(present).toContain('bench_press');
+    expect(present).toContain('lat_pulldown');
+    expect(present).toContain('bike');
+    expect(present).toContain('dead_hang');
+  });
+});

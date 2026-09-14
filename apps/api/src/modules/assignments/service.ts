@@ -1,3 +1,4 @@
+import type { ParameterValues } from '@complete-athlete/domain';
 import type { ContentCache } from '../../lib/content.js';
 import { ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssessmentRepo } from '../assessments/repo.js';
@@ -50,6 +51,28 @@ export function assignmentService(
         dayMapping,
       });
     },
+    /**
+     * Pulls the parameters of the latest assessment into the ACTIVE assignment (COM-47).
+     * Progression parameters are frozen on purpose, so this never happens silently: without
+     * `confirm` it only reports what would change. Safety facts (restrictions, clearance, pain)
+     * do not go through here; they are read live on every resolve.
+     */
+    async reparameterize(
+      userId: string,
+      athleteId: string,
+      confirm: boolean,
+    ): Promise<ReparameterizeResult> {
+      await access.assertAccess(userId, athleteId);
+      const assignment = await repo.active(athleteId);
+      if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
+      const assessment = await assessments.latest(athleteId);
+      if (!assessment?.derived) throw new ConflictError('no assessment to take parameters from');
+      const changes = diffParameters(assignment.parameterValues, assessment.derived);
+      if (!confirm) return { applied: false, assessedOn: assessment.assessedOn, changes };
+      await repo.setParameterValues(assignment.id, assessment.derived);
+      return { applied: true, assessedOn: assessment.assessedOn, changes };
+    },
+
     async active(userId: string, athleteId: string): Promise<AssignmentRow> {
       await access.assertAccess(userId, athleteId);
       const row = await repo.active(athleteId);
@@ -59,3 +82,58 @@ export function assignmentService(
   };
 }
 export type AssignmentService = ReturnType<typeof assignmentService>;
+
+export interface ParameterChange {
+  field: string;
+  from: string | null;
+  to: string | null;
+}
+
+export interface ReparameterizeResult {
+  applied: boolean;
+  assessedOn: string;
+  changes: ParameterChange[];
+}
+
+/** Human-readable difference between the frozen parameters and a new assessment. */
+export function diffParameters(current: ParameterValues, next: ParameterValues): ParameterChange[] {
+  const changes: ParameterChange[] = [];
+  const ids = new Set([...Object.keys(current.e1rm ?? {}), ...Object.keys(next.e1rm ?? {})]);
+  for (const id of [...ids].sort()) {
+    const from = current.e1rm?.[id];
+    const to = next.e1rm?.[id];
+    if (from !== to)
+      changes.push({
+        field: `e1rm.${id}`,
+        from: from?.toString() ?? null,
+        to: to?.toString() ?? null,
+      });
+  }
+  if (current.trainingStatus !== next.trainingStatus) {
+    changes.push({
+      field: 'trainingStatus',
+      from: current.trainingStatus,
+      to: next.trainingStatus,
+    });
+  }
+  const zone = (z: ParameterValues['zone2']) => (z ? `${z.hrFloor}–${z.hrCeiling}` : null);
+  if (zone(current.zone2) !== zone(next.zone2)) {
+    changes.push({ field: 'zone2', from: zone(current.zone2), to: zone(next.zone2) });
+  }
+  const skills = new Set([
+    ...Object.keys(current.skillLevels ?? {}),
+    ...Object.keys(next.skillLevels ?? {}),
+  ]);
+  for (const id of [...skills].sort()) {
+    const from = current.skillLevels?.[id];
+    const to = next.skillLevels?.[id];
+    if (from !== to) {
+      changes.push({
+        field: `skillLevels.${id}`,
+        from: from?.toString() ?? null,
+        to: to?.toString() ?? null,
+      });
+    }
+  }
+  return changes;
+}

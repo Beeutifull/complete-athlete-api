@@ -31,6 +31,7 @@ export interface AssignmentRepo {
   findById(id: string): Promise<AssignmentRow | undefined>;
   setCurrentWeek(id: string, week: number): Promise<void>;
   saveState(id: string, state: unknown, stateVersion: number): Promise<void>;
+  setParameterValues(id: string, values: ParameterValues): Promise<void>;
 }
 
 const columns = {
@@ -80,6 +81,12 @@ export function drizzleAssignmentRepo(db: Db): AssignmentRepo {
       await db
         .update(programAssignments)
         .set({ state: state as Record<string, unknown>, stateVersion, updatedAt: new Date() })
+        .where(eq(programAssignments.id, id));
+    },
+    async setParameterValues(id, values) {
+      await db
+        .update(programAssignments)
+        .set({ parameterValues: values, updatedAt: new Date() })
         .where(eq(programAssignments.id, id));
     },
     async setCurrentWeek(id, week) {

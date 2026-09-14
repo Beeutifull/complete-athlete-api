@@ -1,7 +1,7 @@
-import type { AthleteProfile } from '@complete-athlete/domain';
+import { AthleteProfile, type AthleteProfilePatch } from '@complete-athlete/domain';
 import { isValidTimeZone } from '../../lib/dates.js';
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
-import type { AthleteRepo, AthleteRow } from './repo.js';
+import type { AthletePatch, AthleteRepo, AthleteRow } from './repo.js';
 
 export interface CreateAthleteInput {
   displayName: string;
@@ -29,6 +29,38 @@ export function athleteService(repo: AthleteRepo) {
     assertAccess: async (userId: string, athleteId: string): Promise<AthleteRow> =>
       loadOwned(userId, athleteId),
     list: (userId: string) => repo.listByUser(userId),
+    /**
+     * PATCH /athletes/:id (COM-47). The profile carries the facts that protect the body —
+     * restrictions, injuries, clinician clearance — and those are read live on every resolve,
+     * so an injury reported today shapes tomorrow's session without touching the assignment.
+     */
+    async update(
+      userId: string,
+      athleteId: string,
+      patch: Omit<AthletePatch, 'profile'> & { profile?: AthleteProfilePatch | undefined },
+    ): Promise<AthleteRow> {
+      const current = await loadOwned(userId, athleteId);
+      if (patch.timezone !== undefined && !isValidTimeZone(patch.timezone)) {
+        throw new AppError(400, 'VALIDATION', `unknown IANA time zone '${patch.timezone}'`, [
+          { path: 'body.timezone', message: 'unknown time zone' },
+        ]);
+      }
+      // merged field by field: a patch must never wipe what it did not mention
+      const base = AthleteProfile.parse(current.profile);
+      const p = patch.profile;
+      const profile = p
+        ? {
+            goals: p.goals ?? base.goals,
+            equipment: p.equipment ?? base.equipment,
+            restrictions: p.restrictions ?? base.restrictions,
+            injuries: p.injuries ?? base.injuries,
+            clinicianClearance: p.clinicianClearance ?? base.clinicianClearance,
+          }
+        : undefined;
+      const { profile: _patchProfile, ...rest } = patch;
+      return repo.update(athleteId, { ...rest, ...(profile ? { profile } : {}) });
+    },
+
     async create(userId: string, input: CreateAthleteInput): Promise<AthleteRow> {
       if (!isValidTimeZone(input.timezone))
         throw new AppError(400, 'VALIDATION', `unknown IANA time zone '${input.timezone}'`, [
@@ -41,7 +73,13 @@ export function athleteService(repo: AthleteRepo) {
         birthDate: input.birthDate,
         heightCm: input.heightCm,
         timezone: input.timezone,
-        profile: input.profile ?? { goals: [], equipment: [], restrictions: [], injuries: [] },
+        profile: input.profile ?? {
+          goals: [],
+          equipment: [],
+          restrictions: [],
+          injuries: [],
+          clinicianClearance: [],
+        },
       });
     },
   };

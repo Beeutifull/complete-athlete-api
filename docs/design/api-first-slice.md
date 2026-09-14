@@ -72,3 +72,54 @@ Prvi pokušaj testa očekivao je da bench posle 3 × 8 @ RPE 6 dobije +2,5 kg (p
 jer je atlet RETURNING sa starom radnom težinom 90 × 5: Pravilo F veliča nedeljni korak da zatvori razliku
 `(90 − 52,5) / 10 = 3,75 → 5 kg`. Ponašanje je tačno, očekivanje u testu nije bilo. Test sada to proverava
 eksplicitno, uključujući rečenicu koju korisnik vidi ("Korak je veći jer si pre pauze dizao 90 kg").
+
+---
+
+# COM-47: živi bezbednosni parametri
+
+Status: implementirano 2026-09-15. Povod: pitanje vlasnika — "ako korisnik kaže da nema povreda na
+početku, te povrede neće ulaziti kasnije kao pitanja?" Odgovor je bio: ne, i to je bila rupa.
+
+## 6. Granica
+
+**Sve što štiti telo je živo, sve što određuje progresiju je zamrznuto.**
+
+| Živo: čita se pri svakom razrešavanju sesije | Izvor |
+| -- | -- |
+| `restrictions` (acl_left …) | `athletes.profile` |
+| `clinicianClearance` | `athletes.profile` |
+| pain flagovi po zglobu | `program_assignments.state.pain` |
+| crvene zastavice | `program_assignments.state.redFlags` |
+
+| Zamrznuto u dodeli: menja samo nova procena uz izričitu potvrdu |
+| -- |
+| `e1rm`, `zone2`, `trainingStatus`, `retrainingWeeks`, `skillLevels` |
+
+Razlog za razdvajanje: progresija ne sme da skoči tiho kad se pravila izvođenja promene, ali povreda
+mora da važi od sledeće sesije. Dve različite vrste rizika, dva različita pravila.
+
+## 7. Endpointi
+
+```
+PATCH /athletes/:id                                       profil (restrikcije, povrede, saglasnosti), spaja se polje po polje
+POST  /workouts/:id/pain                                  → flag po zglobu; za koleno vraća pet pitanja
+POST  /workouts/:id/red-flags                             odgovori; bilo koje "da" → STOP donjeg dela
+POST  /athletes/:id/assignments/active/reparameterize      bez `confirm` samo prikaže razliku
+```
+
+## 8. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 21 | Domet pain flaga su **vežbe na kojima je bol prijavljen**, ne svi zglobovi koje vežba opterećuje | `loadedJoints` još ne postoji u biblioteci (dokument 09 §11); kad stigne, menja se jedan izraz. |
+| 22 | Crvena zastavica izbacuje SQUAT, HINGE, LUNGE, CARRY, JUMP, SPRINT i LOCOMOTION **osim bicikla**, uključujući warmup i cooldown | dokument 09 §5 govori o stanju zgloba, ne o obrascu; zato i "bezbedni" obrasci staju. |
+| 23 | Crvena zastavica se **ne gasi vremenom** | dokument 09 §5: skida se samo potvrdom pregleda i odsustva simptoma. |
+| 24 | `PATCH` spaja profil **polje po polje** | prvi pokušaj je koristio `AthleteProfile.partial()`, a zod default-i su prazne nizove upisali preko postojećih vrednosti: dodavanje restrikcije je brisalo saglasnost kliničara. Test je to uhvatio, otuda `AthleteProfilePatch` bez default-a. |
+| 25 | `reparameterize` bez `confirm` vraća **razliku**, ne primenjuje je | vlasnik mora da vidi da mu e1RM skače sa 103 na 123 pre nego što se to desi. |
+| 26 | Saglasnosti kliničara žive u **profilu**, ne samo u proceni | procena je snimak jednog dana; saglasnost za skokove može stići bilo kad. |
+
+## 9. Šta i dalje nije tu
+
+Pun pain flow iz dokumenta 09 §3 (lestvica u sesiji: skrati opseg → −20% → zameni → prekini) i
+automatski izbor supstituta. Aplikacija sada označava vežbu i nudi alternative iz plana, a engine je
+ne progresira. Ostatak je engine faza 2.

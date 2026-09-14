@@ -20,6 +20,7 @@ export * from './decide.js';
 export * from './decision.js';
 export * from './derive.js';
 export * from './loads.js';
+export * from './pain.js';
 export * from './readiness.js';
 export * from './resolve.js';
 export * from './rounding.js';

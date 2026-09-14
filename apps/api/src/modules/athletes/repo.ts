@@ -26,11 +26,21 @@ export interface NewAthlete {
   profile: AthleteProfile;
 }
 
+export interface AthletePatch {
+  displayName?: string | undefined;
+  sex?: string | null | undefined;
+  birthDate?: string | null | undefined;
+  heightCm?: number | null | undefined;
+  timezone?: string | undefined;
+  profile?: AthleteProfile | undefined;
+}
+
 export interface AthleteRepo {
   findById(id: string): Promise<AthleteRow | undefined>;
   listByUser(userId: string): Promise<AthleteRow[]>;
   insert(row: NewAthlete): Promise<AthleteRow>;
   setTrainingStatus(id: string, status: string): Promise<void>;
+  update(id: string, patch: AthletePatch): Promise<AthleteRow>;
 }
 
 const columns = {
@@ -74,6 +84,15 @@ export function drizzleAthleteRepo(db: Db): AthleteRepo {
         .returning(columns);
       if (!inserted) throw new Error('insert athletes returned nothing');
       return inserted as AthleteRow;
+    },
+    async update(id, patch) {
+      const [row] = await db
+        .update(athletes)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(athletes.id, id))
+        .returning(columns);
+      if (!row) throw new Error('update athletes returned nothing');
+      return row as AthleteRow;
     },
     async setTrainingStatus(id, status) {
       await db

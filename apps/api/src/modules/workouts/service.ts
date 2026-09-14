@@ -7,10 +7,19 @@ import type {
 import {
   ASSIGNMENT_STATE_VERSION,
   type AssignmentState,
+  activeRedFlagJoints,
+  applyPainReport,
   type Decision,
   decide,
   e1rm,
+  KNEE_RED_FLAG_QUESTIONS,
+  type LiveSafety,
+  type PainClass,
+  type PainFlag,
+  painfulExerciseIds,
   type ReadinessResult,
+  type RedFlag,
+  raiseRedFlag,
   readinessSignal,
   readState,
   recordDecision,
@@ -25,6 +34,7 @@ import type { ContentCache } from '../../lib/content.js';
 import { addDays, daysBetween, todayIn, weekdayOf } from '../../lib/dates.js';
 import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssignmentRepo } from '../assignments/repo.js';
+import type { AthleteRow } from '../athletes/repo.js';
 import type { AthleteService } from '../athletes/service.js';
 import type { HistorySetRow, SetPatch, SetRow, WorkoutRepo, WorkoutRow } from './repo.js';
 
@@ -130,6 +140,7 @@ export function workoutService(
         };
       }
       const stored = readState(assignment.state);
+      const live = liveSafety(athlete, stored);
       const state = {
         loads: stateLoads(stored),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
@@ -145,6 +156,7 @@ export function workoutService(
           parameterValues: assignment.parameterValues as ParameterValues,
           exercises,
           state,
+          live,
         },
       });
       if (todays) {
@@ -213,10 +225,72 @@ export function workoutService(
       });
     },
 
-    /** POST /workouts/:id/pain: the raw report (document 09 §2); the pain flow itself is engine phase 2. */
-    async reportPain(userId: string, workoutId: string, body: PainInput): Promise<{ id: string }> {
+    /**
+     * POST /workouts/:id/pain: records the report and folds it into the joint's flag, which
+     * outlives this session (document 09 §3.2, §4). A knee report comes back with the five
+     * red-flag questions the athlete must answer (document 09 §5).
+     */
+    async reportPain(userId: string, workoutId: string, body: PainInput): Promise<PainResult> {
       const workout = await load(userId, workoutId);
-      return repo.insertPain({ athleteId: workout.athleteId, workoutId, ...body });
+      const assignment = await assignments.findById(workout.assignmentId);
+      if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
+      const inserted = await repo.insertPain({ athleteId: workout.athleteId, workoutId, ...body });
+
+      const state = readState(assignment.state);
+      const flag = applyPainReport(state.pain?.[body.joint], {
+        joint: body.joint,
+        class: body.class as PainClass,
+        severity: body.severity,
+        ...(body.exerciseId ? { exerciseId: body.exerciseId } : {}),
+        on: workout.plannedOn,
+      });
+      if (flag) {
+        await assignments.saveState(
+          assignment.id,
+          { ...state, pain: { ...state.pain, [body.joint]: flag } },
+          ASSIGNMENT_STATE_VERSION,
+        );
+      }
+      const knee = body.joint.startsWith('knee');
+      return {
+        id: inserted.id,
+        flag,
+        redFlagQuestions: knee ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
+      };
+    },
+
+    /**
+     * POST /workouts/:id/red-flags: the answers to the knee questions. Any yes stops lower-body
+     * work until a clinician clears it (document 09 §5); nothing here expires on its own.
+     */
+    async answerRedFlags(
+      userId: string,
+      workoutId: string,
+      joint: string,
+      answers: string[],
+    ): Promise<RedFlagResult> {
+      const workout = await load(userId, workoutId);
+      const assignment = await assignments.findById(workout.assignmentId);
+      if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
+      const state = readState(assignment.state);
+      const flag = raiseRedFlag(joint, answers, workout.plannedOn);
+      if (!flag)
+        return {
+          raised: false,
+          message: 'Nema crvenih zastavica. Nastavljamo po planu, uz oprez.',
+        };
+      await assignments.saveState(
+        assignment.id,
+        { ...state, redFlags: { ...state.redFlags, [joint]: flag } },
+        ASSIGNMENT_STATE_VERSION,
+      );
+      return {
+        raised: true,
+        flag,
+        message:
+          'Danas nema vežbi za noge. Gornji deo i bicikl mogu ako su bez bola. ' +
+          'Preporučujemo pregled kod fizioterapeuta ili ortopeda. Aplikacija ne procenjuje uzrok bola.',
+      };
     },
 
     /**
@@ -239,6 +313,7 @@ export function workoutService(
         content.template(assignment.templateId, assignment.templateVersion),
         content.exercises(),
       ]);
+      const athlete = await access.assertAccess(userId, workout.athleteId);
       const { slotRules } = resolveDetailed({
         template,
         blockId: workout.blockId,
@@ -249,11 +324,16 @@ export function workoutService(
           parameterValues: assignment.parameterValues as ParameterValues,
           exercises,
           state: { loads: stateLoads(state) },
+          live: liveSafety(athlete, state),
         },
       });
 
       const sets = await repo.sets(workoutId);
-      const painful = new Set(await repo.painExerciseIds(workoutId));
+      // pain reported during this session, plus flags still standing from earlier ones
+      const painful = new Set([
+        ...(await repo.painExerciseIds(workoutId)),
+        ...painfulExerciseIds(state),
+      ]);
       const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
       const parameterValues = assignment.parameterValues as ParameterValues;
       const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
@@ -376,6 +456,20 @@ export interface CardioInput {
   avgWatts?: number | undefined;
   rpe?: number | undefined;
   note?: string | undefined;
+}
+
+export interface PainResult {
+  id: string;
+  /** The joint's flag after this report; absent when the class does not raise one. */
+  flag: PainFlag | undefined;
+  /** Present for knee reports: the five questions that decide a red flag (document 09 §5). */
+  redFlagQuestions?: { id: string; text: string }[] | undefined;
+}
+
+export interface RedFlagResult {
+  raised: boolean;
+  flag?: RedFlag | undefined;
+  message: string;
 }
 
 export interface PainInput {
@@ -532,4 +626,18 @@ export function locateWeek(
   }
   const last = template.blocks.at(-1);
   return { blockId: last?.meta.id ?? '', weekInBlock: 0, kind: 'COMPLETED' };
+}
+
+/**
+ * Safety facts read fresh on every resolve (COM-47): restrictions and clearance come from the
+ * athlete profile, pain and red flags from the assignment state. Progression parameters stay
+ * frozen in the assignment; only these move.
+ */
+function liveSafety(athlete: AthleteRow, state: AssignmentState): LiveSafety {
+  return {
+    restrictions: athlete.profile.restrictions,
+    clinicianClearance: athlete.profile.clinicianClearance,
+    painfulExerciseIds: [...painfulExerciseIds(state)],
+    redFlagJoints: activeRedFlagJoints(state),
+  };
 }

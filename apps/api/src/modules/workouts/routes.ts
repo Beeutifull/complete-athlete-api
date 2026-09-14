@@ -86,6 +86,17 @@ export const TodayResponse = z.object({
 
 const WorkoutParams = z.object({ id: z.uuid() });
 
+const PainFlagResponse = z.object({
+  joint: z.string(),
+  count: z.number().int(),
+  status: z.enum(['PENDING', 'ACTIVE', 'REVIEW', 'CLEARED']),
+  class: z.enum(['NORMALAN_NAPOR', 'DOMS', 'NELAGODNOST', 'BOL_U_ZGLOBU', 'OSTAR_ILI_NEOBICAN']),
+  setAt: z.iso.date(),
+  lastReportAt: z.iso.date(),
+  exerciseIds: z.array(SnakeId),
+  severity: z.number().int(),
+});
+
 export async function workoutRoutes(app: FastifyInstance, service: WorkoutService): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
@@ -249,7 +260,12 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           note: z.string().max(500).optional(),
         }),
         response: {
-          201: z.object({ id: z.uuid() }),
+          201: z.object({
+            id: z.uuid(),
+            flag: PainFlagResponse.optional(),
+            /** Knee reports come back with the five questions that decide a red flag (document 09 §5). */
+            redFlagQuestions: z.array(z.object({ id: z.string(), text: z.string() })).optional(),
+          }),
           400: ErrorResponse,
           401: ErrorResponse,
           403: ErrorResponse,
@@ -261,6 +277,48 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
       reply
         .code(201)
         .send(await service.reportPain(request.user.id, request.params.id, request.body)),
+  );
+
+  typed.post(
+    '/workouts/:id/red-flags',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary:
+          'Answers to the knee red-flag questions; any yes stops lower-body work (document 09 §5)',
+        params: WorkoutParams,
+        body: z.object({
+          joint: z.string().min(1).max(40),
+          /** Ids of the questions answered yes; an empty list means no red flag. */
+          answers: z.array(z.string().min(1).max(40)).max(10),
+        }),
+        response: {
+          200: z.object({
+            raised: z.boolean(),
+            flag: z
+              .object({
+                joint: z.string(),
+                answers: z.array(z.string()),
+                setAt: z.iso.date(),
+                status: z.enum(['ACTIVE', 'CLEARED']),
+              })
+              .optional(),
+            message: z.string(),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      service.answerRedFlags(
+        request.user.id,
+        request.params.id,
+        request.body.joint,
+        request.body.answers,
+      ),
   );
 
   typed.post(

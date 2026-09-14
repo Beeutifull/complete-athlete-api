@@ -1,4 +1,5 @@
 import type { Decision } from './decision.js';
+import type { PainFlag, RedFlag } from './pain.js';
 
 /**
  * Engine state carried on `program_assignments.state` (docs/design/database.md §2.3).
@@ -26,6 +27,10 @@ export interface ExerciseState {
 export interface AssignmentState {
   version: number;
   exercises: Record<string, ExerciseState>;
+  /** Pain flags per joint that outlive a session (document 09 §3.2). */
+  pain?: Record<string, PainFlag> | undefined;
+  /** Red flags per joint; only a clinician clears them (document 09 §5). */
+  redFlags?: Record<string, RedFlag> | undefined;
   /** Gates opened so far (document 08 §4); phase 4 fills this. */
   openGates?: string[] | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
@@ -48,6 +53,8 @@ export function readState(raw: unknown): AssignmentState {
   return {
     version: ASSIGNMENT_STATE_VERSION,
     exercises,
+    ...(s.pain ? { pain: s.pain } : {}),
+    ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
@@ -105,4 +112,21 @@ export function recordDecision(input: RecordDecisionInput): AssignmentState {
     next.weeksAboveTarget = decision.aboveTarget ? (prev.weeksAboveTarget ?? 0) + 1 : 0;
   }
   return { ...state, exercises: { ...state.exercises, [exerciseId]: next } };
+}
+
+/** Exercises that currently carry an ACTIVE pain flag, across joints. */
+export function painfulExerciseIds(state: AssignmentState): Set<string> {
+  const ids = new Set<string>();
+  for (const flag of Object.values(state.pain ?? {})) {
+    if (flag.status === 'ACTIVE' || flag.status === 'PENDING')
+      for (const id of flag.exerciseIds) ids.add(id);
+  }
+  return ids;
+}
+
+/** Joints whose red flag still stands. */
+export function activeRedFlagJoints(state: AssignmentState): string[] {
+  return Object.values(state.redFlags ?? {})
+    .filter((f) => f.status === 'ACTIVE')
+    .map((f) => f.joint);
 }

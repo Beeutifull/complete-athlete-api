@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { CheckIn, IsoDate } from './athlete.js';
 import { Phase, SectionType, SnakeId } from './enums.js';
-import { SessionId } from './program.js';
+import { Alternative, SessionId } from './program.js';
+
 import { Rpe } from './progression.js';
 
 /** One logged set. Planned values are copied at resolve time so history is self-contained. */
@@ -45,6 +46,10 @@ export const ResolvedSlot = z.object({
   cadence: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
   source: z.string().optional(),
   aclNote: z.string().optional(),
+  /** An active pain flag covers this exercise: it is shown with a warning and does not progress (document 09 §4). */
+  painFlag: z.boolean().optional(),
+  /** Substitutes the plan allows for this slot, so the app can offer a swap (document 09 §7). */
+  alternatives: z.array(Alternative).optional(),
   why: z.string().optional(),
 });
 export type ResolvedSlot = z.infer<typeof ResolvedSlot>;
