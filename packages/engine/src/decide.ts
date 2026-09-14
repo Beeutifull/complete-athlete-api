@@ -1,0 +1,209 @@
+import { calibrationStep } from './calibration.js';
+import type { Decision } from './decision.js';
+import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
+import { ruleA } from './rules/rule-a.js';
+import { ruleB } from './rules/rule-b.js';
+import { type RetrainingInput, retrainingStep } from './rules/rule-f.js';
+import { type ActualSet, fmt } from './session.js';
+
+export type Phase = 'CALIBRATION' | 'PROGRESSION' | 'CONSOLIDATION' | 'DELOAD' | 'ASSESSMENT';
+export type Readiness = 'NORMAL' | 'NO_INCREASE' | 'REDUCED';
+
+/** The progression rule of the slot (structural mirror of domain ProgressionRule). */
+export type Rule =
+  | {
+      type: 'rpe_based';
+      targetRpe: readonly [number, number];
+      stepKg: number;
+      decreasePct?: number | undefined;
+      maxIncreasePct?: number | undefined;
+      programmedStep?: boolean | undefined;
+    }
+  | {
+      type: 'double_progression';
+      repRange: readonly [number, number];
+      sets: number;
+      maxRpe?: number | undefined;
+      decreasePct?: number | undefined;
+    }
+  | { type: 'duration_progression' | 'aerobic_zone2' | 'skill_level' | 'vo2_interval' | 'none' };
+
+export interface DecideInput {
+  rule: Rule;
+  phase: Phase;
+  /** Pain flag on this exercise or a joint it loads (document 09). */
+  pain: boolean;
+  readiness: Readiness;
+  session: {
+    currentKg: number;
+    /** Fixed count or [min, max]. */
+    plannedReps: number | readonly [number, number];
+    sets: readonly ActualSet[];
+    step: Step;
+    rounding?: RoundingOptions | undefined;
+  };
+  /** Required in CALIBRATION: the week's planned RPE. */
+  calibration?: { plannedRpe: number } | undefined;
+  /** Default deload response until document 13 rules arrive (phase 4). */
+  deload?: { weightPct?: number | undefined; volumePct?: number | undefined } | undefined;
+  /**
+   * Rule F (document 06 §9): present only for RETURNING athletes with a known old working weight.
+   * Replaces Rule A's programmed step with the weekly step that closes the gap.
+   */
+  retraining?: Omit<RetrainingInput, 'stepKg' | 'increment'> | undefined;
+}
+
+export const DELOAD_DEFAULT_WEIGHT_PCT = 10;
+export const DELOAD_DEFAULT_VOLUME_PCT = 30;
+
+/**
+ * Order of decision (document 06 §3): pain → calibration → deload → rule by type → readiness.
+ * Never throws for a valid input: rules not yet in the engine return DEFER.
+ */
+export function decide(input: DecideInput): Decision {
+  const { session } = input;
+  const cur = session.currentKg;
+
+  if (input.pain) {
+    return {
+      action: 'PAIN_FLOW',
+      reason: 'Prijavljen bol na ovoj vežbi. Ide u pain flow, progresija se danas ne primenjuje.',
+    };
+  }
+
+  if (input.phase === 'CALIBRATION') {
+    const plannedRpe = input.calibration?.plannedRpe;
+    if (plannedRpe === undefined) {
+      return {
+        action: 'DEFER',
+        nextKg: cur,
+        reason: 'Kalibracija traži planirani RPE nedelje; bez njega težina ostaje ista.',
+      };
+    }
+    return applyReadiness(
+      calibrationStep({
+        currentKg: cur,
+        plannedRpe,
+        sets: session.sets,
+        step: session.step,
+        rounding: session.rounding,
+      }),
+      input.readiness,
+      cur,
+    );
+  }
+
+  if (input.phase === 'DELOAD') {
+    const weightPct = input.deload?.weightPct ?? DELOAD_DEFAULT_WEIGHT_PCT;
+    const volumePct = input.deload?.volumePct ?? DELOAD_DEFAULT_VOLUME_PCT;
+    const increment = incrementFor(session.step, session.rounding);
+    const next =
+      increment === null
+        ? undefined
+        : roundDirectional(cur * (1 - weightPct / 100), cur, increment, 'down');
+    return {
+      action: 'DELOAD',
+      nextKg: next,
+      volumeFactorToday: 1 - volumePct / 100,
+      reason: `Deload nedelja: −${weightPct}% težine (${fmt(next ?? cur)} kg), −${volumePct}% serija, bez progresije.`,
+    };
+  }
+
+  if (input.phase === 'ASSESSMENT') {
+    return {
+      action: 'DEFER',
+      nextKg: cur,
+      reason: 'Nedelja procene: težine postavlja ponovna procena, ne progresija.',
+    };
+  }
+
+  let decision: Decision;
+  switch (input.rule.type) {
+    case 'rpe_based': {
+      const plannedReps =
+        typeof session.plannedReps === 'number' ? session.plannedReps : session.plannedReps[0];
+      const stepKg = input.retraining
+        ? retrainingStep({
+            ...input.retraining,
+            stepKg: input.rule.stepKg,
+            increment: incrementFor(session.step, session.rounding) ?? 2.5,
+          }).stepKg
+        : input.rule.stepKg;
+      decision = ruleA(
+        { ...input.rule, stepKg },
+        {
+          currentKg: cur,
+          plannedReps,
+          sets: session.sets,
+          step: session.step,
+          rounding: session.rounding,
+        },
+      );
+      if (input.retraining && stepKg !== input.rule.stepKg && decision.action === 'INCREASE') {
+        decision = {
+          ...decision,
+          reason: `${decision.reason} Korak je veći jer si pre pauze dizao ${fmt(input.retraining.oldWorkingKg)} kg (Pravilo F).`,
+        };
+      }
+      break;
+    }
+    case 'double_progression':
+      decision = ruleB(input.rule, {
+        currentKg: cur,
+        sets: session.sets,
+        step: session.step,
+        rounding: session.rounding,
+      });
+      break;
+    default:
+      decision = {
+        action: 'DEFER',
+        nextKg: cur,
+        reason: `Pravilo ${input.rule.type} stiže u sledećoj fazi engine-a; težina ostaje ${fmt(cur)} kg.`,
+      };
+  }
+  return applyReadiness(decision, input.readiness, cur);
+}
+
+/**
+ * Readiness only lowers (document 05 §6, 06 §3): NO_INCREASE turns an earned INCREASE into HOLD;
+ * REDUCED holds the load and cuts today's volume by 30%; a session done under REDUCED is not a miss.
+ */
+export function applyReadiness(
+  decision: Decision,
+  readiness: Readiness,
+  currentKg: number,
+): Decision {
+  if (readiness === 'NORMAL') return decision;
+  if (readiness === 'NO_INCREASE') {
+    if (decision.action !== 'INCREASE') return decision;
+    return {
+      ...decision,
+      action: 'HOLD',
+      nextKg: currentKg,
+      readinessOverrode: 'INCREASE',
+      reason: `Sesija je zaslužila povećanje, ali današnji check-in kaže ne. Ostajemo na ${fmt(currentKg)} kg.`,
+    };
+  }
+  // REDUCED
+  const overrode =
+    decision.action === 'INCREASE' || decision.action === 'DECREASE' ? decision.action : undefined;
+  const reason =
+    overrode === 'INCREASE'
+      ? `Sesija je zaslužila povećanje, ali check-in je slab: ostajemo na ${fmt(currentKg)} kg, danas −30% serija.`
+      : overrode === 'DECREASE'
+        ? `Slab check-in, pa se današnji rezultat ne računa kao promašaj. Ostajemo na ${fmt(currentKg)} kg, danas −30% serija.`
+        : `${decision.reason} Check-in slab: danas −30% serija.`;
+  return {
+    ...decision,
+    action:
+      decision.action === 'INCREASE' || decision.action === 'DECREASE' ? 'HOLD' : decision.action,
+    nextKg:
+      decision.action === 'INCREASE' || decision.action === 'DECREASE'
+        ? currentKg
+        : decision.nextKg,
+    volumeFactorToday: 0.7,
+    ...(overrode ? { readinessOverrode: overrode } : {}),
+    reason,
+  };
+}

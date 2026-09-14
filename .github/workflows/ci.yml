@@ -39,6 +39,9 @@ jobs:
       - name: Test (Vitest)
         run: pnpm test
 
+      - name: Engine coverage (decide.ts must stay at 100% branches)
+        run: pnpm test:engine
+
       - name: JSON Schema is up to date (regenerate and diff)
         run: pnpm schema:check
 

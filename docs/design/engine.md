@@ -1,0 +1,117 @@
+# Engine faza 1a: dizajn (COM-29)
+
+Status: implementirano 2026-09-14 u istom PR-u; odstupanja i tumačenja su u §5 i traže tvoju potvrdu pre merge-a.
+Ulaz: dokument 05 §3.4, §4.2, §5, §6; dokument 06 §2–§5, §10–§11; dizajn dokument §6 (faze engine-a).
+
+## 1. Šta je engine i šta nije
+
+`packages/engine` su **čiste funkcije**: ulaz → izlaz, bez baze, bez sata, bez mreže. Isti kod radi na serveru
+(COM-34, `finish workout` → sledeća preporuka) i u telefonu (offline sesija). Svaka funkcija ima test iz primera u
+dokumentu; kad se dokument promeni, test pada.
+
+Faza 1a pokriva: RTS tabelu i e1RM, početne težine, kalibraciju (nedelje 1–2), Pravilo A (RPE), Pravilo B (dupla
+progresija), Pravilo F (korak u retreningu), redosled odlučivanja `decide()` sa readiness slojem i tekstom razloga.
+Ne pokriva: Pravilo C/D/E, pain flow, deload signale (faze 1b–4); `decide()` za te grane vraća eksplicitan "ide u drugi tok".
+
+## 2. Moduli i API
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `rts.ts` | `pct(reps, rpe)`, `pctInfo(reps, rpe)` (sa `extrapolated`), `e1rm(kg, reps, rpe)` → broj ili `null` | 05 §3.4 |
+| `rounding.ts` | `roundLoad(kg, increment)`, `incrementFor(step)` (šipka 2,5; pin 5; par 2) | 05 §4.2, 06 §2 |
+| `loads.ts` | `initialLoad({ e1rm, reps, targetRpe, status, week, step, lastRampKg })` | 05 §4.2 |
+| `calibration.ts` | `calibrationStep({ currentKg, plannedRpe, sets, step })`, `calibrationComplete(deltas)`, `bestE1rmFromSets(sets)` | 05 §5 |
+| `rules/rule-a.ts` | `ruleA(params, session)` | 06 §4 |
+| `rules/rule-b.ts` | `ruleB(params, session)` | 06 §5 |
+| `rules/rule-f.ts` | `retrainingStep(input)`: nedeljni korak koji zatvara razliku do stare radne težine | 06 §9 |
+| `decide.ts` | `decide(input)`: pain → kalibracija → deload → pravilo (+ Pravilo F na korak) → readiness; `reason` po §11 | 06 §3, §11 |
+| `session.ts` | izvedene veličine: `avgRpe`, `maxRpe`, `allReps`, `anyFail`, `failedSets` | 06 §2 |
+
+Izlaz svake odluke je isti tip:
+
+```ts
+interface Decision {
+  action: 'INCREASE' | 'HOLD' | 'DECREASE' | 'CALIBRATE' | 'DELOAD' | 'PAIN_FLOW' | 'DEFER';
+  nextKg?: number;                 // zaokruženo; nema ga za bodyweight (step none)
+  targetReps?: number[];           // Pravilo B: cilj po seriji za sledeći put
+  freezeProgrammedStepWeeks?: number;
+  volumeFactorToday?: number;      // 0,7 kad je readiness REDUCED
+  reason: string;                  // šta se desilo → šta radimo → zašto, ≤ 20 reči
+  readinessOverrode?: 'INCREASE';  // kad je check-in spustio odluku (korisnik vidi obe informacije)
+}
+```
+
+`DEFER` znači "pravilo ovog tipa još nije u engine-u" (C, D, E, F u fazama 1b–4); poziv nikad ne baca izuzetak
+za ispravan ulaz, jer aplikacija mora da prikaže *nešto*.
+
+## 3. RTS tabela
+
+Standardna RTS tabela (Tuchscherer), dve prepletene sekvence:
+
+- celi RPE (10, 9, 8, 7, 6): `100, 95,5, 92,2, 89,2, 86,3, 83,7, 81,1, 78,6, 76,2, 73,9, 70,7, 68,0, 65,3, 62,6`
+- polovine (9,5, 8,5, 7,5, 6,5): `97,8, 93,9, 90,7, 87,8, 85,0, 82,4, 79,9, 77,4, 75,1, 72,3, 69,4, 66,7, 64,0`
+
+Indeks u sekvenci: `reps + (10 − rpe) − 1` odnosno `reps + (9,5 − rpe) − 1`. Svi brojevi koje dokument 05 navodi
+(6 @ 8 = 78,6; 6 @ 7,5 = 77,4; 6 @ 7 = 76,2; 6 @ 6 = 73,9; 8 @ 6 = 68,0; 10 @ 7 = 65,3; 11 @ 10 = 70,7; 12 @ 10 = 68,0;
+13 @ 10 = 65,3) su tačno ove vrednosti. Iznad kraja sekvence vrednosti se ekstrapoliraju sa −2,7 procentnih poena
+po koraku i označavaju `extrapolated: true`; koriste se samo za radne težine, nikad za e1RM (dokument 05 §3.4).
+
+`e1rm()` vraća `null` kad je RPE < 7 ili ponavljanja > 8 ili je vrednost ekstrapolirana. `null`, ne izuzetak: to je
+regularan ishod rampe ("kalibracija se odlaže za nedelju 1").
+
+## 4. Odluke
+
+| # | Odluka | Alternativa | Zašto |
+| -- | -- | -- | -- |
+| 1 | Zaokruživanje na **najbliži** korak, ne nadole | floor | primeri u 05 §8 (68,5 → 67,5; 72,3 → 72,5; 66,6 → 67,5) prolaze samo sa najbližim. Za DECREASE se dodatno garantuje da je rezultat manji od trenutne težine. |
+| 2 | Korak pina podrazumevano **5 kg** | 2,5 | primer pulldown u 05 §8 (43,5 → 45; 48,3 → 50) radi samo sa 5; dokument 06 kaže "2,5–5". Parametar, može po vežbi. |
+| 3 | Ciljni RPE za početnu težinu: `rpe[min]` kod opsega, `maxRpe` kod duple progresije; ponavljanja: `reps` ili `repRange[max]` | prosek opsega | primeri: squat pct(6, 6) iz [6, 7]; pulldown "računa se za 10 @ 7" iz 8–10 @ maxRpe 7. |
+| 4 | Pravilo A: `belowBy` se računa u koracima od 0,5, povećanje = `stepKg + 2% × koraka`, cap `maxIncreasePct` od trenutne težine | linearno bez cap-a | primer 2 u 06 §4: 2,5 + 4% = 5,3 → cap 6% = 4,2 → 74,2 → **75**. |
+| 5 | DECREASE 5% + zamrzavanje kad `failedSets ≥ 2` ili `maxRpe = 10`; inače 4% | jedan prag | doslovno 06 §4; primeri 4 i 5. |
+| 6 | Pravilo B: INCREASE traži **sve** serije ≥ max i `avgRpe ≤ maxRpe + 0,5`; posle skoka cilj = `repRange.min` na svakoj seriji | reset na min + 1 | 06 §5 i otvoreno pitanje 2 tog dokumenta (ostavljeno na min). |
+| 7 | Bodyweight vežba (`step.mode = none`) i INCREASE → `action: INCREASE` bez `nextKg`, razlog "pređi na težu varijantu ili dodaj opterećenje" | HOLD | odluka je tačna (progresija zaslužena), samo je poluga druga; ruta/UI odlučuje šta ponuditi. |
+| 8 | Kalibracija: RIR ≤ 1 ⇔ RPE ≥ 9 | RIR iz posebnog polja | serije nose RPE; RIR = 10 − RPE. |
+| 9 | Readiness sloj: `NO_INCREASE` pretvara INCREASE u HOLD i pamti `readinessOverrode`; `REDUCED` daje HOLD + `volumeFactorToday: 0,7` | menjati težinu | 06 §3 i §11: korisnik vidi obe informacije. |
+| 10 | Tekst razloga na srpskom, ≤ 20 reči, sa brojevima; testovi proveravaju brojeve i ključne reči, ne ceo string | fiksni stringovi u testu | tekst će se doterivati sa dokumentom 19 (copy), brojevi ne smeju. |
+
+## 5. Tumačenja koja traže tvoju potvrdu
+
+1. **"Svaki korak od 0,5 RPE pomera jedno ponavljanje" (05 §3.4)** ne odgovara brojevima u istom pasusu ni
+   standardnoj RTS tabeli, gde **ceo RPE** pomera jedno ponavljanje (5 @ 8 = 6 @ 9 = 7 @ 10, kako i dokument kaže).
+   Provereno 2026-09-14 i na javnim reprodukcijama Tuchschererove tabele (5 @ 8 = 81,1%, 0,5 RPE ≈ 2% maksimuma).
+   Implementirana je tabela čiji brojevi odgovaraju svim primerima; rečenicu u dokumentu treba ispraviti.
+2. **Pravilo A, uslov `avgRpe ≥ max + 2` bez promašenih ponavljanja** → DECREASE 4% (ne 5%), jer nije ispunjen ni
+   `failedSets ≥ 2` ni `maxRpe = 10`. Dokument to ne pokazuje primerom. Praksa RPE autoregulacije (RTS, Helms)
+   spušta 2–5% kad je RPE 0,5–1 iznad cilja, pa je 4% za dva RPE iznad, uz HOLD sledeći put ako je i dalje iznad,
+   blaga ali samoispravljajuća korekcija; ostaje 4%.
+3. **Pravilo A, `programmedStep: false` i avgRpe u opsegu** → HOLD. Znači da bez programiranog skoka težina raste samo
+   kad je lakše od plana (avgRpe < min). To je doslovno §4; potvrdi da je namerno (u Bloku 1 svi rpe_based slotovi
+   imaju `programmedStep: true`, pa se ne oseća).
+4. **Kalibracija kad e1RM ne postoji** (rampa ispod RPE 7): nedelja 1 = poslednja težina rampe × 0,90, nedelja 2 se
+   izvodi kalibracionim korakom, e1RM se računa na kraju nedelje 2 iz najbolje serije RPE ≥ 7 i ≤ 8 ponavljanja;
+   ako je nema → nedelja 3 = poslednja × 1,05 (05 §5). Implementirano tako.
+5. **Pravilo B i `maxRpe` u seriji koja je premašena** (npr. RPE 9 uz sve serije na max, maxRpe 8): uslov `avgRpe ≤
+   maxRpe + 0,5` nije ispunjen → HOLD, ne INCREASE, sa razlogom "sve na maksimumu, ali preteško". Dokument nema
+   primer; ovo je konzervativno čitanje.
+6. **Početne težine, nedelje 1–2: `pct(r, cilj)`, ne `pct(r, 6)`.** Tabela u 05 §4.2 piše `pct(r, 6) × 0,90`, ali
+   primer pulldowna u 05 §8 (cilj RPE 7) računa `pct(10, 7) × 0,90 = 43,5 → 45`. Sa `pct(10, 6)` bi bilo 41,7 → 40.
+   Za squat, bench i RDL (cilj 6) obe formule daju iste brojeve. Implementirano `pct(r, cilj)`; tabelu u dokumentu
+   treba ispraviti. Napomena: ×0,90 spušta oko 2–2,5 RPE (0,5 RPE ≈ 2%), pa je nedelja 1 za cilj 6 realno ≈ RPE
+   3,5–4, malo ispod "≈ 4–5" iz dokumenta; to je namerno zaštitno (spike COM-6) i ostaje 0,90.
+7. **Pravilo F je ipak implementirano sada** (`rules/rule-f.ts`, ulaz `retraining` u `decide()`), ne u fazi 4.
+   Razlog: primenjuje se od nedelje 3 Bloka 1, a tvoj status je RETURNING. Za squat daje isti korak kao
+   Pravilo A (3,75 → 5 kg), ali za **bench** (stara radna 90 × 5, nedelja 2 na 52,5) daje 3,75 → **5 kg** umesto
+   2,5, dakle brži povratak gornjeg dela. Zaokruživanje 3,75 ide na 5 (najbliži, sa pola nagore); alternativa je
+   nadole (2,5), što bi Pravilo F za bench učinilo praznim. Korak važi samo kad Pravilo A kaže INCREASE, i gasi se
+   posle tri uzastopne nedelje iznad ciljnog RPE; brojač nedelja vodi pozivalac (stanje dodele).
+   Literatura o retreningu (muscle memory: 70–80% stare snage za 8–12 nedelja) podržava brži korak dok RPE to dozvoljava.
+
+## 6. Testovi
+
+- Svaki red tabele u 06 §4 (6 primera) i §5 (6 sesija) je jedan test sa istim brojevima.
+- Primer 05 §8: squat 80 @ 7,5 → e1RM 103; nedelje 1/2/3 → 67,5 / 72,5 / 75; RDL 60 / 62,5 / 67,5; bench 50 / 52,5 / 57,5;
+  pulldown (pin 5) 45 / 45 / 50.
+- RTS: svih 9 vrednosti iz dokumenta, ekvivalencija 5 @ 8 = 6 @ 9 = 7 @ 10, ekstrapolacija označena, e1RM `null`
+  ispod RPE 7 i iznad 8 ponavljanja.
+- Kalibracija: sve četiri grane pseudo-koda, cap +6%, završetak posle dve sesije u ±0,5.
+- `decide()`: 100% grana (coverage prag u `vitest.config.ts`), uključujući pain, deload, readiness i DEFER.
