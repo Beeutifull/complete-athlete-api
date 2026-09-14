@@ -21,11 +21,13 @@
     "seed:load": "tsx apps/api/src/cli/seed-load.ts",
     "db:generate": "pnpm --filter @complete-athlete/api exec drizzle-kit generate",
     "db:check": "pnpm db:generate && git diff --exit-code -- apps/api/drizzle",
-    "db:up": "docker compose up -d db"
+    "db:up": "docker compose up -d db",
+    "test:engine": "vitest run packages/engine --coverage --coverage.include=packages/engine/src/**"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",
     "@types/node": "^24.10.1",
+    "@vitest/coverage-v8": "^3.2.7",
     "tsx": "^4.23.13",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
