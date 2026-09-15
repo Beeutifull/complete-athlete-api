@@ -273,3 +273,76 @@ idu u COM-53.
   po opremi, po ACL klasi; nedostupna oprema sale (`rings`) se ne nudi.
 - Na pravoj bazi: dve prijave bola u kolenu dižu flag na ACTIVE, sledeća sesija A pokazuje RDL sa
   tri serije umesto dve i bez čučnja, a `exercise_sets.planned_exercise_id` pamti da je plan tražio čučanj.
+
+---
+
+# Engine faza 2, drugi deo (COM-53): lestvica bola, pitanja posle sesije, povratak
+
+Status: implementirano 2026-09-15. Ovim je dokument 09 pokriven u celini osim procene uzroka
+bola, koju aplikacija namerno ne radi.
+
+## 20. Funkcije
+
+| Funkcija | Šta radi | Dokument |
+| -- | -- | -- |
+| `painLadderStep(input)` | jedna prijava → šta se radi sa ostatkom današnje sesije | 09 §3 |
+| `painQuestions(flags, today)` | pitanja na koja atleta danas duguje odgovor | 09 §3.1, §4.4 |
+| `answerFollowUp(flag, answer, on)` | odgovor na pitanje posle 48 h | 09 §3.1 |
+| `answerReview(flag, quiet, on)` | odgovor na reviziju posle 7 dana | 09 §4.4 |
+| `startPainReturn(state, ids, plan)` | postavlja plafon i broj sesija povratka | 09 §10 |
+
+## 21. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | Korak lestvice se **izvodi iz broja prijava** za taj zglob u toj sesiji | Dokument 09 §3 kaže „jedan korak po seriji". Brojanje već upisanih `pain_reports` daje tačno to, bez nove kolone i bez stanja koje može da se raziđe sa zapisima. |
+| 2 | Koleno otvara pet pitanja pri **svakoj** prijavi | Dokument 09 §9.6. Ranije su stizala samo uz prvu prijavu, pa bi drugi i treći korak lestvice prošli bez provere crvenih zastavica. |
+| 3 | Jaka upala mišića (DOMS > 5) skida volumen, ali **ne diže flag** | Dokument 09 §3 to izričito traži. Upala je odgovor na rad, ne signal o zglobu; da postavlja flag, svaka teža nedelja bi gasila pola plana. |
+| 4 | Oštar ili neobičan osećaj preskače celu lestvicu | Nema „još jedne probe". To je jedina grana gde aplikacija ne nudi alternativu za taj zglob istog dana. |
+| 5 | Radna težina se pamti **u trenutku prijave**, ne tek iz odluke engine-a | `nextKg` postoji tek posle prve završene sesije, a bol može da stigne u prvoj nedelji. Bez zapamćene težine povratak iz §10 ne bi imao na šta da se vrati i vežba bi se vratila na punu težinu iz e1RM formule. |
+| 6 | Plafon povratka se zaokružuje **nadole** na težinu koju oprema može da napravi | 75 × 0,85 = 63,75 kg; zaokruživanje na najbližih 0,5 daje 64, što je iznad plafona. Sada se seče na 62,5 kg, jer plafon koji se sme preći nije plafon. |
+| 7 | Dva različita povratka, po tome koliko je bol trajao | Dokument 09 §3.1 (jedna prijava, brzo prošlo) vraća vežbu na 90% bez rampe; §10 (flag koji je stajao nedeljama) vraća je kroz rampu do 85%, uz pitanje o bolu posle svake serije. |
+| 8 | `e1rmStale` umesto brisanja e1RM-a | Dokument 09 §10 traži da se stari e1RM obriše. Parametri se menjaju samo kroz `reparameterize` uz izričitu potvrdu (COM-47), pa se ovde upisuje oznaka da je vrednost zastarela, a ponovna procena je jedina koja je menja. |
+
+## 22. Testovi
+
+- Sva tri koraka lestvice na pravoj bazi, redom u istoj sesiji: −20% i kraći opseg, pa zamena
+  jedan RPE lakše, pa prekid svega što opterećuje zglob.
+- Pitanje posle 48 h stiže uz plan dana i ne pre roka; „prošao" vraća čučanj ograničen na 90%,
+  „isti" ga šalje na zamenu.
+- Revizija posle 7 dana: miran zglob vraća original kroz rampu do 85%, a treća pojava vodi na pregled.
+
+---
+
+# Engine faza 4, prvi deo (COM-49): signali umora i laka nedelja
+
+Status: implementirano 2026-09-15. Dokument 13 je pokriven; registar metrika, gate-ovi i prelazi
+faza iz dokumenta 08 idu u zaseban tiket.
+
+## 23. Moduli
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `fatigue.ts` | `assessFatigue(input)` i po jedna funkcija za svaku grupu signala | 13 §2, §3 |
+| `deload.ts` | `deloadDecision`, `deloadSets`, `deloadZone2Band`, `deloadReturnLoad`, `deloadExit` | 13 §4, §5 |
+
+## 24. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | Aerobni signali se porede sa trendom **pre** dve sesije koje se ocenjuju | Da su i one u proseku, pad bi vukao sopstvenu osnovicu nadole i sam sebe sakrio. Primer iz dokumenta 13 §9 prolazi tek sa ovim čitanjem. |
+| 2 | Odluka se vezuje za **trening**, ne za datum | `state.exercises[id].last.at` je zidni sat, a sesija se vodi po danu za koji je planirana. Posle ponoći se to razilazi, pa se P2 poklapao slučajno. Sada se poredi `workoutId`. |
+| 3 | Propušteni izostanci broje samo **sesije snage** | Preskočen dan bicikla nije umor. Lista sesija snage dolazi iz šablona, ne iz nagađanja po imenu. |
+| 4 | Procena se računa **jednom dnevno** i čuva u stanju | Signali se pomere kad se završi sesija ili stigne check-in, ne na svaki zahtev. Bez toga bi svaki `GET /workouts/today` platio četiri dodatna upita; ovako ih plati prvi tog dana. U prvoj nedelji se ne računa uopšte, jer prozori od 7 do 14 dana nemaju šta da pročitaju. |
+| 5 | Nivo 2 se **predlaže**, ne pokreće sam | Dokument 13 §4 traži potvrdu, uz odlaganje do tri dana. Nedelja lakšeg rada je odluka o životu, ne samo o treningu. |
+| 6 | Deload menja dozu po **tipu pravila**, ne uniformno | Ranije je bilo −10% težine i −30% serija za sve. Sada glavno dizanje pada 10%, pomoćna vežba zadržava težinu i gubi seriju, nošenje gubi tačno jednu seriju, skill radi na RIR 3 i ne testira se, a Zone 2 zadržava minute i sedi na dnu pulsnog prozora. Nivo se ne gubi zbog jedne umorne nedelje. |
+| 7 | Povratak nikad ne prelazi ono što je plan već imao spremno | `min(poslednja × 0,95, pending)`, zaokruženo nadole. Bez gornje granice bi nedelja odmora mogla da postane skok. |
+
+## 25. Testovi
+
+- Svaki signal iz dokumenta 13 §2 pojedinačno, uključujući i grane koje **ne** smeju da upale.
+- Primer referentnog atlete iz §9, tri tačke u vremenu: nivo 0 u nedelji 4, nivo 1 u četvrtak
+  nedelje 5, nivo 2 u subotu kad padne i efikasnost na biciklu.
+- Na pravoj bazi: slabi check-ini, tri propuštene sesije snage i dve glavne vežbe koje su pale u
+  istoj sesiji dižu predlog; odlaganje ga pomera; prihvatanje spušta serije sa 3 na 2, RPE na 7 i
+  Zone 2 na 110–118 bpm; zatvaranje vraća fazu iz plana.

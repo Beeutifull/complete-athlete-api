@@ -69,6 +69,44 @@ const DecisionResponse = z.object({
   volumeFactorToday: z.number().optional(),
 });
 
+const PainLadderResponse = z.object({
+  action: z.enum([
+    'CONTINUE',
+    'REDUCE',
+    'SUBSTITUTE',
+    'STOP_JOINT',
+    'STOP_EXERCISE',
+    'REDUCE_VOLUME',
+  ]),
+  step: z.number().int().min(0).max(3),
+  nextKg: z.number().optional(),
+  shortenRom: z.boolean().optional(),
+  rpeDelta: z.number().optional(),
+  volumeFactorToday: z.number().optional(),
+  dropLastWorkingSet: z.boolean().optional(),
+  askRedFlags: z.boolean().optional(),
+  raisesFlag: z.boolean(),
+  message: z.string(),
+});
+
+const DeloadResponse = z.object({
+  level: z.number().int(),
+  status: z.enum(['PROPOSED', 'ACTIVE', 'DONE']),
+  proposedOn: z.iso.date(),
+  startedOn: z.iso.date().optional(),
+  deferredTo: z.iso.date().optional(),
+  signals: z.array(z.string()),
+  reason: z.string(),
+});
+
+const PainQuestionResponse = z.object({
+  joint: z.string(),
+  kind: z.enum(['FOLLOW_UP', 'REVIEW']),
+  question: z.string(),
+  options: z.array(z.object({ id: z.string(), label: z.string() })),
+  since: z.iso.date(),
+});
+
 export const TodayResponse = z.object({
   date: z.iso.date(),
   week: z.object({
@@ -104,6 +142,18 @@ export const TodayResponse = z.object({
       minutes: z.record(z.string(), z.number().int()),
       action: z.string(),
       reason: z.string(),
+    })
+    .nullable(),
+  /** Pitanja na koja atleta danas duguje odgovor (dokument 09 §3.1, §4.4). */
+  painQuestions: z.array(PainQuestionResponse),
+  /** Današnje čitanje umora i predlog lake nedelje, ako ga ima (dokument 13 §3, §4). */
+  fatigue: z
+    .object({
+      score: z.number().int(),
+      level: z.number().int(),
+      signals: z.array(z.string()),
+      message: z.string(),
+      deload: DeloadResponse.nullable(),
     })
     .nullable(),
 });
@@ -291,6 +341,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           201: z.object({
             id: z.uuid(),
             flag: PainFlagResponse.optional(),
+            /** Šta se radi sa ostatkom današnje sesije za taj zglob (dokument 09 §3). */
+            ladder: PainLadderResponse,
             /** Knee reports come back with the five questions that decide a red flag (document 09 §5). */
             redFlagQuestions: z.array(z.object({ id: z.string(), text: z.string() })).optional(),
           }),
@@ -346,6 +398,80 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
         request.params.id,
         request.body.joint,
         request.body.answers,
+      ),
+  );
+
+  typed.post(
+    '/athletes/:athleteId/deload',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Accept, defer or end a proposed deload week (document 13 §4)',
+        params: z.object({ athleteId: z.uuid() }),
+        body: z.object({ action: z.enum(['ACCEPT', 'DEFER', 'END']) }),
+        response: {
+          200: z.object({ deload: DeloadResponse.nullable(), message: z.string() }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      service.answerDeload(request.user.id, request.params.athleteId, request.body.action),
+  );
+
+  typed.post(
+    '/athletes/:athleteId/pain/:joint/answer',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary:
+          'Answer the 24–48 h question or the seven-day review for a joint (document 09 §3.1, §4.4)',
+        params: z.object({ athleteId: z.uuid(), joint: z.string().min(1).max(40) }),
+        /** Dan plana za koji se odgovara; podrazumevano danas u zoni atlete. */
+        querystring: z.object({ date: z.iso.date().optional() }),
+        body: z.object({
+          /** FOLLOW_UP: GONE | BETTER | SAME | WORSE. REVIEW: YES | NO. */
+          answer: z.enum(['GONE', 'BETTER', 'SAME', 'WORSE', 'YES', 'NO']),
+        }),
+        response: {
+          200: z.object({
+            flag: PainFlagResponse,
+            /** Kako se original vraća kad je zglob miran (dokument 09 §10). */
+            returnPlan: z
+              .object({
+                loadFactor: z.number(),
+                ramp: z.boolean(),
+                rpeDelta: z.number(),
+                askAboutPainAfterEverySet: z.boolean(),
+                message: z.string(),
+              })
+              .nullable(),
+            /** Vežbe koje se vraćaju sa plafonom težine, i one za koje engine nema zapisanu težinu. */
+            returning: z.array(SnakeId),
+            withoutCeiling: z.array(SnakeId),
+            /** Treća pojava na istom zglobu vodi na pregled, ne na još jednu nedelju zamena. */
+            professional: z.boolean(),
+            message: z.string(),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+          /** Za taj zglob trenutno ne stoji nijedno pitanje. */
+          409: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      service.answerPainQuestion(
+        request.user.id,
+        request.params.athleteId,
+        request.params.joint,
+        request.body.answer,
+        request.query.date,
       ),
   );
 

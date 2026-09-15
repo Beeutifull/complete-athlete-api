@@ -1,6 +1,7 @@
 import { calibrationStep } from './calibration.js';
 import type { Decision } from './decision.js';
-import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
+import { DELOAD_SET_FACTOR, deloadDecision } from './deload.js';
+import { incrementFor, type RoundingOptions, type Step } from './rounding.js';
 import { ruleA } from './rules/rule-a.js';
 import { ruleB } from './rules/rule-b.js';
 import { ruleC } from './rules/rule-c.js';
@@ -61,8 +62,8 @@ export interface DecideInput {
   };
   /** Required in CALIBRATION: the week's planned RPE. */
   calibration?: { plannedRpe: number } | undefined;
-  /** Default deload response until document 13 rules arrive (phase 4). */
-  deload?: { weightPct?: number | undefined; volumePct?: number | undefined } | undefined;
+  /** Sets kept in a deload week; document 13 §4 fixes it at 0.65, the plan may override. */
+  deload?: { setFactor?: number | undefined } | undefined;
   /**
    * Rule F (document 06 §9): present only for RETURNING athletes with a known old working weight.
    * Replaces Rule A's programmed step with the weekly step that closes the gap.
@@ -81,8 +82,8 @@ export interface DecideInput {
     | undefined;
 }
 
-export const DELOAD_DEFAULT_WEIGHT_PCT = 10;
-export const DELOAD_DEFAULT_VOLUME_PCT = 30;
+/** @deprecated document 13 §4 replaced these with the rule-aware response in `deload.ts`. */
+export const DELOAD_DEFAULT_VOLUME_PCT = 35;
 
 /**
  * Order of decision (document 06 §3): pain → calibration → deload → rule by type → readiness.
@@ -125,19 +126,13 @@ export function decide(input: DecideInput): Decision {
   }
 
   if (input.phase === 'DELOAD') {
-    const weightPct = input.deload?.weightPct ?? DELOAD_DEFAULT_WEIGHT_PCT;
-    const volumePct = input.deload?.volumePct ?? DELOAD_DEFAULT_VOLUME_PCT;
-    const increment = incrementFor(session.step, session.rounding);
-    const next =
-      increment === null
-        ? undefined
-        : roundDirectional(cur * (1 - weightPct / 100), cur, increment, 'down');
-    return {
-      action: 'DELOAD',
-      nextKg: next,
-      volumeFactorToday: 1 - volumePct / 100,
-      reason: `Deload nedelja: −${weightPct}% težine (${fmt(next ?? cur)} kg), −${volumePct}% serija, bez progresije.`,
-    };
+    const decision = deloadDecision({
+      rule: input.rule,
+      currentKg: cur,
+      step: session.step,
+      rounding: session.rounding,
+    });
+    return { ...decision, volumeFactorToday: input.deload?.setFactor ?? DELOAD_SET_FACTOR };
   }
 
   if (input.phase === 'ASSESSMENT') {

@@ -1,4 +1,5 @@
 import type { CheckIn, ResolvedSession } from '@complete-athlete/domain';
+import { hrDriftPct } from '@complete-athlete/engine';
 import { and, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cardioLogs, exerciseSets, painReports, workouts } from '../../db/schema.js';
@@ -56,6 +57,8 @@ export interface WorkoutRepo {
   }): Promise<{ id: string }>;
   /** Zone 2 sessions logged in a date range, for the weekly aerobic decision (document 06 §7). */
   cardioBetween(athleteId: string, from: string, to: string): Promise<CardioRow[]>;
+  /** Everything the fatigue signals read, over one window (document 13 §2). */
+  fatigueRows(athleteId: string, from: string): Promise<FatigueRows>;
   insertPain(row: {
     athleteId: string;
     workoutId: string;
@@ -67,6 +70,10 @@ export interface WorkoutRepo {
     note?: string | undefined;
   }): Promise<{ id: string }>;
   painExerciseIds(workoutId: string): Promise<string[]>;
+  /** Reports already made for this joint in this session: the ladder takes one step per set. */
+  painReportCount(workoutId: string, joint: string): Promise<number>;
+  /** Load of the last set logged for this exercise today; step 1 of the ladder takes 20% off it. */
+  lastLoggedKg(workoutId: string, exerciseId: string): Promise<number | null>;
   /** Logged sets of one exercise across finished workouts, newest first. */
   history(athleteId: string, exerciseId: string, limit: number): Promise<HistorySetRow[]>;
 }
@@ -219,8 +226,51 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
       if (!inserted) throw new Error('insert cardio_logs returned nothing');
       return inserted;
     },
+    async fatigueRows(athleteId, from) {
+      const [sets, sessions, pain] = await Promise.all([
+        db
+          .select({
+            workoutId: workouts.id,
+            date: workouts.plannedOn,
+            phase: workouts.phase,
+            checkIn: workouts.checkIn,
+            sectionType: exerciseSets.sectionType,
+            exerciseId: exerciseSets.exerciseId,
+            actualKg: exerciseSets.actualKg,
+            actualReps: exerciseSets.actualReps,
+            rpe: exerciseSets.rpe,
+            completed: exerciseSets.completed,
+          })
+          .from(exerciseSets)
+          .innerJoin(workouts, eq(exerciseSets.workoutId, workouts.id))
+          .where(
+            and(
+              eq(workouts.athleteId, athleteId),
+              eq(workouts.status, 'COMPLETED'),
+              gte(workouts.plannedOn, from),
+            ),
+          )
+          .orderBy(workouts.plannedOn, exerciseSets.setIndex),
+        db
+          .select({
+            date: workouts.plannedOn,
+            status: workouts.status,
+            sessionId: workouts.sessionId,
+            checkIn: workouts.checkIn,
+          })
+          .from(workouts)
+          .where(and(eq(workouts.athleteId, athleteId), gte(workouts.plannedOn, from)))
+          .orderBy(workouts.plannedOn),
+        db
+          .select({ date: workouts.plannedOn, class: painReports.class })
+          .from(painReports)
+          .innerJoin(workouts, eq(painReports.workoutId, workouts.id))
+          .where(and(eq(painReports.athleteId, athleteId), gte(workouts.plannedOn, from))),
+      ]);
+      return { sets, sessions, pain };
+    },
     async cardioBetween(athleteId, from, to) {
-      return db
+      const rows = await db
         .select({
           minutes: cardioLogs.minutes,
           avgHr: cardioLogs.avgHr,
@@ -228,6 +278,8 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           rpe: cardioLogs.rpe,
           avgWatts: cardioLogs.avgWatts,
           performedOn: cardioLogs.performedOn,
+          hrFirstHalf: cardioLogs.hrFirstHalf,
+          hrSecondHalf: cardioLogs.hrSecondHalf,
         })
         .from(cardioLogs)
         .where(
@@ -238,6 +290,11 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           ),
         )
         .orderBy(cardioLogs.performedOn);
+      // Drift is derived here so the engine never has to know how the halves were stored.
+      return rows.map(({ hrFirstHalf, hrSecondHalf, ...rest }) => ({
+        ...rest,
+        driftPct: hrFirstHalf && hrSecondHalf ? hrDriftPct(hrFirstHalf, hrSecondHalf) : null,
+      }));
     },
     async insertPain(row) {
       const [inserted] = await db
@@ -255,6 +312,37 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         .returning({ id: painReports.id });
       if (!inserted) throw new Error('insert pain_reports returned nothing');
       return inserted;
+    },
+    async painReportCount(workoutId, joint) {
+      const rows = await db
+        .select({ id: painReports.id })
+        .from(painReports)
+        .where(
+          and(
+            eq(painReports.workoutId, workoutId),
+            eq(painReports.joint, joint),
+            // Every class that moves the ladder counts, sharp pain included: after a stop, the
+            // next report on the same joint must not offer "shorten the range and carry on".
+            inArray(painReports.class, ['BOL_U_ZGLOBU', 'NELAGODNOST', 'OSTAR_ILI_NEOBICAN']),
+          ),
+        );
+      return rows.length;
+    },
+    async lastLoggedKg(workoutId, exerciseId) {
+      const rows = await db
+        .select({ actualKg: exerciseSets.actualKg, plannedKg: exerciseSets.plannedKg })
+        .from(exerciseSets)
+        .where(and(eq(exerciseSets.workoutId, workoutId), eq(exerciseSets.exerciseId, exerciseId)))
+        .orderBy(desc(exerciseSets.setIndex));
+      for (const row of rows) {
+        if (row.actualKg !== null) return row.actualKg;
+      }
+      // Rows come back heaviest set first; the plan's own weight is the fallback, not the
+      // warm-up at the bottom of the list.
+      for (const row of rows) {
+        if (row.plannedKg !== null) return row.plannedKg;
+      }
+      return null;
     },
     async painExerciseIds(workoutId) {
       const rows = await db
@@ -330,6 +418,23 @@ export function plannedSetRows(workoutId: string, session: ResolvedSession) {
 
 // ---------------------------------------------------------------- COM-35: the training loop
 
+export interface FatigueRows {
+  sets: {
+    workoutId: string;
+    date: string;
+    phase: string;
+    checkIn: CheckIn | null;
+    sectionType: string;
+    exerciseId: string;
+    actualKg: number | null;
+    actualReps: number | null;
+    rpe: number | null;
+    completed: boolean;
+  }[];
+  sessions: { date: string; status: string; sessionId: string; checkIn: CheckIn | null }[];
+  pain: { date: string; class: string }[];
+}
+
 export interface CardioRow {
   minutes: number;
   avgHr: number | null;
@@ -337,6 +442,8 @@ export interface CardioRow {
   rpe: number | null;
   avgWatts: number | null;
   performedOn: string;
+  /** Cardiac drift of the session, when both halves were recorded (document 05 §3.6). */
+  driftPct: number | null;
 }
 
 export interface SetRow {

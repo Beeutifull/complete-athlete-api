@@ -42,19 +42,36 @@ describe('decide order (document 06 §3)', () => {
     });
   });
 
-  it('deload: −10% load, −30% volume, no progression; overrides via input', () => {
-    expect(decide({ ...base, phase: 'DELOAD' })).toMatchObject({
-      action: 'DELOAD',
-      nextKg: 62.5,
-      volumeFactorToday: 0.7,
+  it('deload ne upisuje novu radnu težinu, samo spušta današnju (dokument 13 §4)', () => {
+    const d = decide({ ...base, phase: 'DELOAD' });
+    expect(d).toMatchObject({ action: 'DELOAD', volumeFactorToday: 0.65 });
+    // ključno: bez nextKg, inače bi svaka deload sesija oduzimala još desetinu od prethodne
+    expect(d.nextKg).toBeUndefined();
+    expect(d.reason).toContain('62,5');
+  });
+
+  it('plan sme da propiše drugačiji udeo serija u deloadu', () => {
+    const d = decide({ ...base, phase: 'DELOAD', deload: { setFactor: 0.5 } });
+    expect(d.volumeFactorToday).toBe(0.5);
+  });
+
+  it('deload ostavlja težinu pomoćnim vežbama, a skill nivou ne sudi', () => {
+    const accessory = decide({
+      ...base,
+      phase: 'DELOAD',
+      rule: { type: 'double_progression', repRange: [8, 12], sets: 3 },
     });
-    expect(
-      decide({ ...base, phase: 'DELOAD', deload: { weightPct: 20, volumePct: 50 } }),
-    ).toMatchObject({ nextKg: 55, volumeFactorToday: 0.5 });
-    expect(
-      decide({ ...base, phase: 'DELOAD', session: { ...base.session, step: { mode: 'none' } } })
-        .nextKg,
-    ).toBeUndefined();
+    expect(accessory.action).toBe('DELOAD');
+    expect(accessory.nextKg).toBeUndefined();
+    expect(accessory.reason).toContain('težina ostaje');
+
+    const skill = decide({
+      ...base,
+      phase: 'DELOAD',
+      rule: { type: 'skill_level', skillId: 'hang' },
+    });
+    expect(skill.action).toBe('DELOAD');
+    expect(skill.reason).toContain('ne testira');
   });
 
   it('assessment week defers', () => {
