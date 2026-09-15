@@ -30,9 +30,21 @@ describe('applyPainReport (document 09 §3.2)', () => {
       applyPainReport(undefined, report({ class: 'NORMALAN_NAPOR', severity: 2 })),
     ).toBeUndefined();
     expect(applyPainReport(undefined, report({ class: 'DOMS', severity: 5 }))).toBeUndefined();
+    expect(applyPainReport(undefined, report({ class: 'DOMS', severity: 9 }))).toBeUndefined();
     expect(
-      applyPainReport(undefined, report({ class: 'NELAGODNOST', severity: 3 })),
+      applyPainReport(undefined, report({ class: 'NELAGODNOST', severity: 2 })),
     ).toBeUndefined();
+  });
+
+  it('nelagodnost koja pređe 3 ostavlja trag, jer je lestvica već prekinula vežbu', () => {
+    // dokument 09 §3: preko praga se tretira kao bol u zglobu, pa mora i da se pamti kao takav
+    const flag = applyPainReport(undefined, report({ class: 'NELAGODNOST', severity: 4 }));
+    expect(flag).toMatchObject({
+      joint: 'knee_l',
+      count: 1,
+      status: 'PENDING',
+      class: 'BOL_U_ZGLOBU',
+    });
   });
 
   it('first joint pain is PENDING, a second one on the same joint turns it ACTIVE', () => {

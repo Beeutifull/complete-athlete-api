@@ -386,8 +386,15 @@ export function workoutService(
       });
 
       let state = readState(assignment.state);
+      const before = state;
       // The load that hurt is the last working weight the return of document 09 §10 comes back to.
-      if (body.exerciseId && currentKg !== undefined && currentKg !== null && currentKg > 0) {
+      if (
+        ladder.raisesFlag &&
+        body.exerciseId &&
+        currentKg !== undefined &&
+        currentKg !== null &&
+        currentKg > 0
+      ) {
         state = rememberWorkingLoad(state, body.exerciseId, currentKg);
       }
       const flag = applyPainReport(state.pain?.[body.joint], {
@@ -397,16 +404,21 @@ export function workoutService(
         ...(body.exerciseId ? { exerciseId: body.exerciseId } : {}),
         on: workout.plannedOn,
       });
+      // Only write when something actually changed. `saveState` replaces the whole document, so
+      // a report that changes nothing (effort, mild DOMS) must not race a `finish` that is
+      // writing the session's decisions into the same row.
+      const changed = flag !== undefined || state !== before;
       if (flag) state = { ...state, pain: { ...state.pain, [body.joint]: flag } };
-      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      if (changed) await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      // Document 09 §9.6: the knee opens the five questions on **every** report, whatever the
+      // class. Giving way, locking and swelling travel with mild discomfort just as readily as
+      // with sharp pain, and screening them is the whole point of the list.
       const knee = body.joint.startsWith('knee');
       return {
         id: inserted.id,
         flag,
         ladder,
-        // Document 09 §9.6: the knee gets the five questions on every report, not only the first.
-        redFlagQuestions:
-          knee && ladder.askRedFlags ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
+        redFlagQuestions: knee ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
       };
     },
 
@@ -420,33 +432,70 @@ export function workoutService(
       athleteId: string,
       joint: string,
       answer: string,
+      dateParam?: string,
     ): Promise<PainAnswerView> {
-      await access.assertAccess(userId, athleteId);
+      const athlete = await access.assertAccess(userId, athleteId);
       const assignment = await assignments.active(athleteId);
       if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
-      const athlete = await access.assertAccess(userId, athleteId);
       let state = readState(assignment.state);
-      const flag = state.pain?.[joint];
+      // `hasOwn` so a joint named `__proto__` cannot reach through to Object.prototype.
+      const flag = Object.hasOwn(state.pain ?? {}, joint) ? state.pain?.[joint] : undefined;
       if (!flag) throw new NotFoundError('pain flag for joint', joint);
-      const today = todayIn(athlete.timezone);
+      // The plan's day, exactly as `GET /workouts/today` reads it; production never passes one.
+      const today = dateParam ?? todayIn(athlete.timezone);
+
+      // Only a question that actually stands can be answered, and the answer has to match the
+      // question that was asked. Without both checks a client could clear a flag the same second
+      // it was raised, or have "it passed" recorded as "it still hurts" (document 09 §3.1, §4.4).
+      const pending = painQuestions({ [joint]: flag }, today)[0];
+      if (!pending) {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          `za ${joint} trenutno nema pitanja na koje se odgovara`,
+        );
+      }
+      const expected =
+        pending.kind === 'FOLLOW_UP' ? ['GONE', 'BETTER', 'SAME', 'WORSE'] : ['YES', 'NO'];
+      if (!expected.includes(answer)) {
+        throw new AppError(
+          400,
+          'VALIDATION',
+          `pitanje za ${joint} očekuje ${expected.join(' | ')}, stiglo je ${answer}`,
+        );
+      }
 
       const result =
-        flag.status === 'PENDING'
+        pending.kind === 'FOLLOW_UP'
           ? answerFollowUp(flag, answer as PainFollowUpAnswer, today)
           : answerReview(flag, answer === 'YES', today);
 
       state = { ...state, pain: { ...state.pain, [joint]: result.flag } };
+      let returning: string[] = [];
+      let withoutCeiling: string[] = [];
       if (result.returnPlan) {
-        const exercises = await content.exercises();
-        const covered = [...exercises.values()]
-          .filter((e) => loadsJoint(e, joint))
-          .map((e) => e.id);
-        state = startPainReturn(state, covered, result.returnPlan);
+        // Only what the flag actually covered comes back under a ceiling. Taking 15% off every
+        // exercise in the library that loads the joint would lower squat, deadlift, lunge and
+        // press at once, including lifts that never hurt.
+        const covered =
+          flag.status === 'PENDING'
+            ? flag.exerciseIds
+            : [...(await content.exercises()).values()]
+                .filter((e) => loadsJoint(e, joint))
+                .map((e) => e.id)
+                .filter((id) => state.exercises[id] !== undefined);
+        const started = startPainReturn(state, covered, result.returnPlan);
+        state = started.state;
+        returning = started.capped;
+        withoutCeiling = started.uncapped;
       }
       await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
       return {
         flag: result.flag,
         returnPlan: result.returnPlan ?? null,
+        /** Exercises that come back under a ceiling, and those the engine has no weight for. */
+        returning,
+        withoutCeiling,
         professional: result.professional,
         message: result.message,
       };
@@ -679,6 +728,10 @@ export interface CardioInput {
 export interface PainAnswerView {
   flag: PainFlag;
   returnPlan: PainReturnPlan | null;
+  /** Exercises coming back with a load ceiling on the first session (document 09 §10). */
+  returning: string[];
+  /** Exercises the engine has no recorded weight for, so no ceiling could be set. */
+  withoutCeiling: string[];
   professional: boolean;
   message: string;
 }

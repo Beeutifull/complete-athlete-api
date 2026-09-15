@@ -109,12 +109,19 @@ export function startPainReturn(
   state: AssignmentState,
   exerciseIds: readonly string[],
   plan: { loadFactor: number; rpeDelta: number; ramp: boolean },
-): AssignmentState {
+): { state: AssignmentState; capped: string[]; uncapped: string[] } {
   const exercises = { ...state.exercises };
+  const capped: string[] = [];
+  const uncapped: string[] = [];
   for (const id of exerciseIds) {
     const previous = exercises[id];
     const base = previous?.nextKg ?? previous?.lastWorkingKg;
-    if (previous === undefined || base === undefined) continue;
+    if (previous === undefined || base === undefined) {
+      // No load was ever recorded for this exercise, so there is nothing to take a fraction of.
+      // The caller has to say so rather than promise a ceiling that does not exist.
+      uncapped.push(id);
+      continue;
+    }
     exercises[id] = {
       ...previous,
       painReturn: {
@@ -122,12 +129,15 @@ export function startPainReturn(
         capKg: Number((base * plan.loadFactor).toFixed(2)),
         rpeDelta: plan.rpeDelta,
         ramp: plan.ramp,
-        sessionsLeft: plan.ramp ? 2 : 1,
+        // One session under the ceiling; from the second, the progression rules take over from
+        // the weight that session produced (document 09 §10).
+        sessionsLeft: 1,
       },
       e1rmStale: true,
     };
+    capped.push(id);
   }
-  return { ...state, exercises };
+  return { state: { ...state, exercises }, capped, uncapped };
 }
 
 /** Remembers the load an exercise was running at when pain landed on it (document 09 §10). */

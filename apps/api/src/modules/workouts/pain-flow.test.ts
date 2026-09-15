@@ -99,10 +99,14 @@ describe('lestvica bola u sesiji ide jedan korak po seriji (dokument 09 §3)', (
     const first = await reportKnee(workoutId);
     expect(first.statusCode).toBe(201);
     const ladder = first.json().ladder;
+    const squat = slotsOf(day.json()).find((s) => s.exerciseId === 'back_squat');
+    const plannedKg = squat?.loadKg as number;
     expect(ladder.action).toBe('REDUCE');
     expect(ladder.step).toBe(1);
     expect(ladder.shortenRom).toBe(true);
-    expect(ladder.nextKg).toBeLessThan(day.json().session.sections[1].slots[0].loadKg);
+    // faktor je 0,80, zaokružen nadole na korak šipke: ni manje ni više od toga
+    expect(ladder.nextKg).toBeGreaterThanOrEqual(plannedKg * 0.8 - 2.5);
+    expect(ladder.nextKg).toBeLessThanOrEqual(plannedKg * 0.8);
     // dokument 09 §9.1: kraći opseg ne kupuje težinu nazad
     expect(ladder.message).toContain('ne vraća težinu gore');
     expect(first.json().redFlagQuestions).toHaveLength(5);
@@ -180,7 +184,15 @@ describe('pitanje posle 48 h zatvara ili eskalira (dokument 09 §3.1)', () => {
     expect(plannedKg).toBeGreaterThan(0);
     await reportKnee(before.json().workout.id as string);
 
-    const answer = await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'GONE' });
+    // pre roka nema pitanja, pa ni odgovora
+    const tooSoon = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-29`, {
+      answer: 'GONE',
+    });
+    expect(tooSoon.statusCode).toBe(409);
+
+    const answer = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-30`, {
+      answer: 'GONE',
+    });
     expect(answer.statusCode).toBe(200);
     expect(answer.json().flag.status).toBe('CLEARED');
     expect(answer.json().returnPlan).toMatchObject({ loadFactor: 0.9, ramp: false });
@@ -189,7 +201,9 @@ describe('pitanje posle 48 h zatvara ili eskalira (dokument 09 §3.1)', () => {
     const back = slotsOf((await get(`/athletes/${id}/workouts/today?date=2026-10-05`)).json());
     const squat = back.find((s) => s.exerciseId === 'back_squat');
     expect(squat).toBeDefined();
-    expect(squat?.loadKg).toBeLessThanOrEqual(plannedKg * 0.9 + 0.01);
+    // plafon je 90%, zaokružen nadole na težinu koju šipka može da napravi
+    expect(squat?.loadKg).toBeLessThanOrEqual(plannedKg * 0.9);
+    expect(squat?.loadKg).toBeGreaterThan(plannedKg * 0.9 - 2.5);
     expect(squat?.source).toContain('povratak');
   });
 
@@ -198,7 +212,14 @@ describe('pitanje posle 48 h zatvara ili eskalira (dokument 09 §3.1)', () => {
     const day = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);
     await reportKnee(day.json().workout.id as string);
 
-    const answer = await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'SAME' });
+    const wrongAnswer = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-30`, {
+      answer: 'YES',
+    });
+    expect(wrongAnswer.statusCode).toBe(400);
+
+    const answer = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-30`, {
+      answer: 'SAME',
+    });
     expect(answer.json().flag).toMatchObject({ count: 2, status: 'ACTIVE' });
     expect(answer.json().returnPlan).toBeNull();
 
@@ -214,13 +235,15 @@ describe('revizija posle 7 dana i povratak kroz rampu (dokument 09 §4.4, §10)'
     const plannedKg = slotsOf(before.json()).find((s) => s.exerciseId === 'back_squat')
       ?.loadKg as number;
     await reportKnee(before.json().workout.id as string);
-    await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'SAME' }); // → ACTIVE
+    await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-30`, { answer: 'SAME' }); // → ACTIVE
 
     const due = await get(`/athletes/${id}/workouts/today?date=2026-10-05`);
     const questions = due.json().painQuestions as { kind: string }[];
     expect(questions[0]?.kind).toBe('REVIEW');
 
-    const answer = await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'YES' });
+    const answer = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-10-05`, {
+      answer: 'YES',
+    });
     expect(answer.json().flag.status).toBe('CLEARED');
     expect(answer.json().returnPlan).toMatchObject({
       loadFactor: 0.85,
@@ -230,17 +253,74 @@ describe('revizija posle 7 dana i povratak kroz rampu (dokument 09 §4.4, §10)'
 
     const back = slotsOf((await get(`/athletes/${id}/workouts/today?date=2026-10-12`)).json());
     const squat = back.find((s) => s.exerciseId === 'back_squat');
-    expect(squat?.loadKg).toBeLessThanOrEqual(plannedKg * 0.85 + 0.01);
+    expect(squat?.loadKg).toBeLessThanOrEqual(plannedKg * 0.85);
+    expect(squat?.loadKg).toBeGreaterThan(plannedKg * 0.85 - 2.5);
   });
 
   it('zglob koji i posle revizije boli treći put vodi na pregled', async () => {
     const id = await athleteWithPlan('professional@example.com');
     const day = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);
     await reportKnee(day.json().workout.id as string);
-    await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'SAME' });
-    const answer = await post(`/athletes/${id}/pain/knee_l/answer`, { answer: 'NO' });
+    await post(`/athletes/${id}/pain/knee_l/answer?date=2026-09-30`, { answer: 'SAME' });
+    const answer = await post(`/athletes/${id}/pain/knee_l/answer?date=2026-10-05`, {
+      answer: 'NO',
+    });
     expect(answer.json().professional).toBe(true);
     expect(answer.json().flag).toMatchObject({ count: 3, status: 'ACTIVE' });
     expect(answer.json().message).toContain('ne procenjuje uzrok bola');
+  });
+});
+
+describe('crvene zastavice prate svaku prijavu na kolenu (dokument 09 §9.6)', () => {
+  let sharedAthleteId = '';
+
+  it('i blaga nelagodnost i upala otvaraju pet pitanja', async () => {
+    const id = await athleteWithPlan('redflags-always@example.com');
+    sharedAthleteId = id;
+    const day = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);
+    const workoutId = day.json().workout.id as string;
+
+    for (const [klasa, jacina] of [
+      ['NELAGODNOST', 2],
+      ['DOMS', 4],
+      ['NORMALAN_NAPOR', 2],
+    ] as const) {
+      const res = await post(`/workouts/${workoutId}/pain`, {
+        joint: 'knee_l',
+        class: klasa,
+        severity: jacina,
+        exerciseId: 'back_squat',
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().redFlagQuestions, `${klasa} ${jacina}`).toHaveLength(5);
+    }
+
+    // rame nije koleno: tamo pitanja ne idu
+    const shoulder = await post(`/workouts/${workoutId}/pain`, {
+      joint: 'shoulder_l',
+      class: 'BOL_U_ZGLOBU',
+      severity: 4,
+      exerciseId: 'bench_press',
+    });
+    expect(shoulder.json().redFlagQuestions).toBeUndefined();
+  });
+
+  it('nelagodnost preko praga ostavlja oznaku, ne nestaje sa sesijom', async () => {
+    // isti atleta kao gore: rute za prijavu imaju svoje ograničenje broja registracija po minutu
+    const today = await get(`/athletes/${sharedAthleteId}/workouts/today?date=2026-09-28`);
+    const res = await post(`/workouts/${today.json().workout.id}/pain`, {
+      joint: 'elbow',
+      class: 'NELAGODNOST',
+      severity: 4,
+      exerciseId: 'bench_press',
+    });
+    expect(res.json().ladder.action).toBe('REDUCE');
+    expect(res.json().flag).toMatchObject({ joint: 'elbow', count: 1, status: 'PENDING' });
+
+    // i pitanje posle 48 h stiže, jer oznaka postoji
+    const due = await get(`/athletes/${sharedAthleteId}/workouts/today?date=2026-09-30`);
+    expect((due.json().painQuestions as { joint: string }[]).map((q) => q.joint)).toContain(
+      'elbow',
+    );
   });
 });

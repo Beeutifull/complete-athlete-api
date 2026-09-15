@@ -389,6 +389,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
         summary:
           'Answer the 24–48 h question or the seven-day review for a joint (document 09 §3.1, §4.4)',
         params: z.object({ athleteId: z.uuid(), joint: z.string().min(1).max(40) }),
+        /** Dan plana za koji se odgovara; podrazumevano danas u zoni atlete. */
+        querystring: z.object({ date: z.iso.date().optional() }),
         body: z.object({
           /** FOLLOW_UP: GONE | BETTER | SAME | WORSE. REVIEW: YES | NO. */
           answer: z.enum(['GONE', 'BETTER', 'SAME', 'WORSE', 'YES', 'NO']),
@@ -406,6 +408,9 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
                 message: z.string(),
               })
               .nullable(),
+            /** Vežbe koje se vraćaju sa plafonom težine, i one za koje engine nema zapisanu težinu. */
+            returning: z.array(SnakeId),
+            withoutCeiling: z.array(SnakeId),
             /** Treća pojava na istom zglobu vodi na pregled, ne na još jednu nedelju zamena. */
             professional: z.boolean(),
             message: z.string(),
@@ -414,6 +419,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           401: ErrorResponse,
           403: ErrorResponse,
           404: ErrorResponse,
+          /** Za taj zglob trenutno ne stoji nijedno pitanje. */
+          409: ErrorResponse,
         },
       },
     },
@@ -423,6 +430,7 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
         request.params.athleteId,
         request.params.joint,
         request.body.answer,
+        request.query.date,
       ),
   );
 
