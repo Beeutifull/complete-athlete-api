@@ -15,6 +15,13 @@ import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
 import type { RoundingOptions } from './rounding.js';
 import { levelOf, type SkillLevelSpec } from './rules/rule-e.js';
+import {
+  type Alternative,
+  chooseSubstitute,
+  jointKey,
+  loadsJoint,
+  type SubstituteExercise,
+} from './substitutes.js';
 
 /**
  * Safety facts read fresh on every resolve, never frozen into the assignment (COM-47):
@@ -26,6 +33,11 @@ export interface LiveSafety {
   clinicianClearance?: readonly string[] | undefined;
   /** Exercises carrying a pain flag right now (document 09 §4). */
   painfulExerciseIds?: readonly string[] | undefined;
+  /**
+   * Joints whose flag is ACTIVE: every exercise that loads one is swapped for a substitute that
+   * does not, in every session where the plan asks for it (document 09 §4.2).
+   */
+  painJoints?: readonly string[] | undefined;
   /** Joints with a standing red flag; a knee one stops lower-body work (document 09 §5). */
   redFlagJoints?: readonly string[] | undefined;
 }
@@ -130,6 +142,7 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
     flags: new Set([...frozen.mobility, ...restrictions, ...clearance]),
     aclRestricted: restrictions.some((f) => f.startsWith('acl_')),
     painful: new Set(live?.painfulExerciseIds ?? []),
+    painJoints: (live?.painJoints ?? []).map(jointKey),
     kneeRedFlag: (live?.redFlagJoints ?? []).some((j) => j.startsWith('knee')),
   };
 
@@ -168,6 +181,8 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
     return { type: section.type, slots };
   });
 
+  mergeSubstitutionDuplicates(sections, slotRules, input.athlete.exercises);
+
   return {
     session: {
       date: input.date,
@@ -184,12 +199,76 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   };
 }
 
+/**
+ * A substitute the session already contains is not a second slot: document 09 §8 prescribes
+ * "RDL +1 serija" precisely because session A already trains the RDL. Without this the athlete
+ * would see the same exercise twice, ramping in one place and progressing in the other.
+ */
+function mergeSubstitutionDuplicates(
+  sections: ResolvedSection[],
+  slotRules: SlotRule[],
+  exercises: ReadonlyMap<string, Exercise>,
+): void {
+  const occurrences = new Map<string, number>();
+  for (const section of sections) {
+    for (const slot of section.slots) {
+      occurrences.set(slot.exerciseId, (occurrences.get(slot.exerciseId) ?? 0) + 1);
+    }
+  }
+  const dropped: { sectionIndex: number; slotIndex: number }[] = [];
+  sections.forEach((section, sectionIndex) => {
+    section.slots.forEach((slot, slotIndex) => {
+      if (slot.substitutedFor === undefined) return;
+      if ((occurrences.get(slot.exerciseId) ?? 0) < 2) return;
+      const target = findOther(sections, slot.exerciseId, sectionIndex, slotIndex);
+      if (!target) return;
+      const plannedName = exercises.get(slot.substitutedFor)?.nameSr ?? slot.substitutedFor;
+      target.sets = (target.sets ?? 1) + 1;
+      target.substitutedFor = slot.substitutedFor;
+      target.substitutionNote = `${plannedName} je na zameni zbog bola: ova vežba danas nosi jednu seriju više.`;
+      dropped.push({ sectionIndex, slotIndex });
+      occurrences.set(slot.exerciseId, (occurrences.get(slot.exerciseId) ?? 0) - 1);
+    });
+  });
+  if (dropped.length === 0) return;
+
+  for (const { sectionIndex, slotIndex } of [...dropped].reverse()) {
+    sections[sectionIndex]?.slots.splice(slotIndex, 1);
+  }
+  const removed = new Set(dropped.map((d) => `${d.sectionIndex}:${d.slotIndex}`));
+  const shifted = slotRules.filter((r) => !removed.has(`${r.sectionIndex}:${r.slotIndex}`));
+  slotRules.length = 0;
+  for (const rule of shifted) {
+    const before = dropped.filter(
+      (d) => d.sectionIndex === rule.sectionIndex && d.slotIndex < rule.slotIndex,
+    ).length;
+    slotRules.push({ ...rule, slotIndex: rule.slotIndex - before });
+  }
+}
+
+function findOther(
+  sections: readonly ResolvedSection[],
+  exerciseId: string,
+  sectionIndex: number,
+  slotIndex: number,
+): ResolvedSlot | undefined {
+  for (const [si, section] of sections.entries()) {
+    for (const [li, slot] of section.slots.entries()) {
+      if (slot.exerciseId !== exerciseId) continue;
+      if (si === sectionIndex && li === slotIndex) continue;
+      return slot;
+    }
+  }
+  return undefined;
+}
+
 interface Ctx {
   input: ResolveInput;
   week: WeekOverride | undefined;
   flags: ReadonlySet<string>;
   aclRestricted: boolean;
   painful: ReadonlySet<string>;
+  painJoints: readonly string[];
   kneeRedFlag: boolean;
 }
 
@@ -309,9 +388,13 @@ function resolveMergedSlot(
 ): ResolvedSlot | null {
   const level = currentSkillLevel(slot, ctx);
   // Document 11 §1: the ladder, not the template, names the exercise and the dose of a skill slot.
-  const exerciseId = level?.exerciseId ?? slot.exerciseId;
-  const exercise = ctx.input.athlete.exercises.get(exerciseId);
-  if (!exercise) throw new RangeError(`exercise '${exerciseId}' missing from the library`);
+  const plannedId = level?.exerciseId ?? slot.exerciseId;
+  const planned = ctx.input.athlete.exercises.get(plannedId);
+  if (!planned) throw new RangeError(`exercise '${plannedId}' missing from the library`);
+  // Document 09 §4.2: while the flag stands, the substitute is what the session shows.
+  const swap = painSubstitute(plannedId, planned, slot, ctx);
+  const exerciseId = swap?.exerciseId ?? plannedId;
+  const exercise = swap ? (ctx.input.athlete.exercises.get(exerciseId) as Exercise) : planned;
   // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)
   if (ctx.aclRestricted && exercise.aclClassification === 'GATED') return null;
   if (blockedByRedFlag(exercise.id, ctx)) return null;
@@ -357,9 +440,47 @@ function resolveMergedSlot(
     ...(source !== undefined ? { source } : {}),
     ...(aclNote !== undefined ? { aclNote } : {}),
     ...(ctx.painful.has(exercise.id) ? { painFlag: true } : {}),
+    ...(swap
+      ? {
+          substitutedFor: plannedId,
+          substitutionNote: swap.reason,
+          ...(swap.ramp ? { rampFromScratch: true } : {}),
+        }
+      : {}),
     ...(slot.alternatives.length > 0 ? { alternatives: slot.alternatives } : {}),
     why: p.why,
   };
+}
+
+/**
+ * The substitute a standing pain flag forces (document 09 §4.2, §7). Returns nothing when the
+ * planned exercise does not load a flagged joint, or when the plan offers no candidate that
+ * avoids it: an unsubstitutable slot stays visible with its warning rather than disappearing,
+ * because the athlete still has to decide what to do with it.
+ */
+function painSubstitute(
+  plannedId: string,
+  planned: Exercise,
+  slot: ExerciseSlot,
+  ctx: Ctx,
+): ReturnType<typeof chooseSubstitute> {
+  if (ctx.painJoints.length === 0) return undefined;
+  const hit = ctx.painJoints.filter((joint) => loadsJoint(planned, joint));
+  if (hit.length === 0) return undefined;
+  const rpe = slot.prescription.rpe;
+  return chooseSubstitute({
+    originalId: plannedId,
+    alternatives: slot.alternatives as readonly Alternative[],
+    exercises: ctx.input.athlete.exercises as ReadonlyMap<string, SubstituteExercise>,
+    reason: 'PAIN',
+    avoidJoints: hit,
+    sets: slot.prescription.sets,
+    ...(rpe ? { targetRpe: [rpe[0], rpe[1]] as const } : {}),
+    ...(ctx.aclRestricted ? { aclRestricted: true } : {}),
+    ...(ctx.input.athlete.state?.missingEquipment
+      ? { missingEquipment: ctx.input.athlete.state.missingEquipment }
+      : {}),
+  });
 }
 
 /**
@@ -438,17 +559,22 @@ export function resolveRpeTarget(
   return { max: capped };
 }
 
+/**
+ * Load for the slot. Keyed by the exercise actually performed, never by the one the plan named:
+ * a substitute starts from scratch and an e1RM is never transferred between exercises
+ * (document 09 §7). Without history of its own, a substitute shows no load and is ramped.
+ */
 function resolveLoad(
   slot: ExerciseSlot,
   exercise: Exercise,
   ctx: Ctx,
 ): { loadKg: number | undefined; source: string | undefined } {
-  const stateLoad = ctx.input.athlete.state?.loads?.[slot.exerciseId];
+  const stateLoad = ctx.input.athlete.state?.loads?.[exercise.id];
   if (stateLoad !== undefined) return { loadKg: stateLoad, source: 'poslednja odluka engine-a' };
   const rule = slot.progression;
   if (rule.type !== 'rpe_based' && rule.type !== 'double_progression')
     return { loadKg: undefined, source: undefined };
-  const e1rm = ctx.input.athlete.parameterValues.e1rm[slot.exerciseId];
+  const e1rm = ctx.input.athlete.parameterValues.e1rm[exercise.id];
   if (e1rm === undefined) return { loadKg: undefined, source: undefined };
   const targets = loadTargets(slot.prescription, rule);
   if (!targets) return { loadKg: undefined, source: undefined };

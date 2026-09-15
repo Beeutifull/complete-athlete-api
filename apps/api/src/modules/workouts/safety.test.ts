@@ -31,6 +31,11 @@ interface Slot {
   exerciseId: string;
   aclNote?: string;
   painFlag?: boolean;
+  substitutedFor?: string;
+  substitutionNote?: string;
+  rampFromScratch?: boolean;
+  sets?: number;
+  loadKg?: number;
   alternatives?: { exerciseId: string }[];
 }
 
@@ -189,6 +194,58 @@ describe('a pain flag outlives the session it was reported in', () => {
     });
     expect(report.json().flag).toMatchObject({ count: 2, status: 'ACTIVE', severity: 5 });
     expect(report.json().redFlagQuestions).toBeUndefined(); // only the knee gets the questions
+  });
+});
+
+describe('an ACTIVE flag substitutes every exercise that loads the joint (dokument 09 §4.2)', () => {
+  it('druga prijava bola u kolenu menja i čučanj i step-down, a hamstring rad ostaje', async () => {
+    const id = await healthyAthlete('substitute@example.com');
+    // dve prijave na istom zglobu, u dve sesije: flag ide na ACTIVE (dokument 09 §3.2)
+    for (const date of ['2026-09-28', '2026-09-29']) {
+      const day = await get(`/athletes/${id}/workouts/today?date=${date}`);
+      await post(`/workouts/${day.json().workout.id}/pain`, {
+        joint: 'knee_l',
+        class: 'BOL_U_ZGLOBU',
+        severity: 4,
+        exerciseId: 'back_squat',
+      });
+    }
+
+    const monday = slotsOf((await get(`/athletes/${id}/workouts/today?date=2026-10-05`)).json());
+    const ids = monday.map((s) => s.exerciseId);
+    // čučanj je zamenjen vežbom koja ne opterećuje koleno
+    expect(ids).not.toContain('back_squat');
+    const swap = monday.find((s) => s.substitutedFor === 'back_squat');
+    expect(swap).toBeDefined();
+    expect(swap?.exerciseId).toBe('romanian_deadlift');
+
+    // sesija A već ima RDL: dokument 09 §8 traži jednu seriju više, ne drugi slot
+    expect(ids.filter((x) => x === 'romanian_deadlift')).toHaveLength(1);
+    // RDL u sesiji A ima 2 serije; zamena čučnja mu dodaje treću
+    expect(swap?.sets).toBe(3);
+    expect(swap?.substitutionNote).toContain('seriju više');
+
+    // vežbe koje ne opterećuju koleno idu po planu
+    expect(ids).toContain('bench_press');
+  });
+
+  it('zamena ostaje zapisana na seriji, pa istorija zna šta je plan tražio', async () => {
+    const id = await healthyAthlete('substitute-sets@example.com');
+    for (const date of ['2026-09-28', '2026-09-29']) {
+      const day = await get(`/athletes/${id}/workouts/today?date=${date}`);
+      await post(`/workouts/${day.json().workout.id}/pain`, {
+        joint: 'knee_l',
+        class: 'BOL_U_ZGLOBU',
+        severity: 4,
+        exerciseId: 'back_squat',
+      });
+    }
+    const monday = await get(`/athletes/${id}/workouts/today?date=2026-10-05`);
+    const started = await post(`/workouts/${monday.json().workout.id}/start`, {});
+    const sets = started.json().sets as { exerciseId: string; plannedExerciseId: string | null }[];
+    const swapped = sets.filter((s) => s.plannedExerciseId === 'back_squat');
+    expect(swapped).toHaveLength(3);
+    expect(swapped[0]?.exerciseId).toBe('romanian_deadlift');
   });
 });
 

@@ -17,6 +17,7 @@ const ex = (id: string, extra: Partial<Record<string, unknown>> = {}) =>
     unilateral: false,
     bodyweight: false,
     skill: false,
+    loadedJoints: ['knee'],
     defaultReps: '6',
     progressionType: 'rpe_based',
     stepMode: 'kg',

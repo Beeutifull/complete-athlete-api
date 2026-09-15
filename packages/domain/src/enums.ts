@@ -82,6 +82,13 @@ export const Muscle = z.enum([
 ]);
 export type Muscle = z.infer<typeof Muscle>;
 
+/**
+ * Joints an exercise loads (document 09 §3). Side-less on purpose: the library says a back squat
+ * loads the knee, while a pain report says which knee. `jointKey` strips the side when they meet.
+ */
+export const Joint = z.enum(['knee', 'hip', 'low_back', 'shoulder', 'elbow', 'wrist', 'ankle']);
+export type Joint = z.infer<typeof Joint>;
+
 /** ACL classification per exercise (spike COM-8). GATED exercises are unlocked only by a gate. */
 export const AclClass = z.enum(['SAFE', 'CONDITIONAL', 'GATED']);
 export type AclClass = z.infer<typeof AclClass>;
