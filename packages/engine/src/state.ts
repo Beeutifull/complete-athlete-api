@@ -43,6 +43,19 @@ export interface ExerciseState {
   lastLiftedKg?: number | undefined;
 }
 
+export interface PhaseState {
+  /** The transition last made, as `"4->5"`; gates may name it as a criterion. */
+  lastTransition?: string | undefined;
+  /** Plan week the last check ran for, so it runs once per boundary. */
+  checkedForWeek?: number | undefined;
+  /** The transition currently being attempted, as `"4->5"`; extensions are counted per boundary. */
+  attempting?: string | undefined;
+  /** Extensions used at **this** boundary; the third failure asks for a reassessment. */
+  extensions?: number | undefined;
+  /** Why the phase did not close, for the athlete. */
+  reason?: string | undefined;
+}
+
 export interface DeloadState {
   level: 2 | 3;
   /** Proposed by the engine, not yet answered by the athlete (document 13 §4). */
@@ -94,8 +107,12 @@ export interface AssignmentState {
   fatigue?:
     | { on: string; score: number; level: number; signals: string[]; message: string }
     | undefined;
-  /** Gates opened so far (document 08 §4); phase 4 fills this. */
+  /** Gates that stand open right now (document 08 §4), re-decided once a day. */
   openGates?: string[] | undefined;
+  /** Every gate with why it is where it is, so the athlete sees what is missing, not only that. */
+  gateStatus?: { id: string; open: boolean; reason: string }[] | undefined;
+  /** Phase transitions the plan has made, and how many weeks a phase was extended (document 08 §3). */
+  phase?: PhaseState | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
   missingEquipment?: string[] | undefined;
 }
@@ -123,6 +140,8 @@ export function readState(raw: unknown): AssignmentState {
     ...(s.pain ? { pain: s.pain } : {}),
     ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
+    ...(s.gateStatus ? { gateStatus: s.gateStatus } : {}),
+    ...(s.phase ? { phase: s.phase } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
 }

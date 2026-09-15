@@ -55,6 +55,10 @@ export function athleteService(repo: AthleteRepo) {
             restrictions: p.restrictions ?? base.restrictions,
             injuries: p.injuries ?? base.injuries,
             clinicianClearance: p.clinicianClearance ?? base.clinicianClearance,
+            // Merged, not replaced: a clinician who writes one number must not erase the others.
+            clinicalMeasures: p.clinicalMeasures
+              ? { ...base.clinicalMeasures, ...p.clinicalMeasures }
+              : base.clinicalMeasures,
           }
         : undefined;
       const { profile: _patchProfile, ...rest } = patch;
@@ -79,6 +83,7 @@ export function athleteService(repo: AthleteRepo) {
           restrictions: [],
           injuries: [],
           clinicianClearance: [],
+          clinicalMeasures: {},
         },
       });
     },

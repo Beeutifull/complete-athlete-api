@@ -156,6 +156,17 @@ export const TodayResponse = z.object({
       deload: DeloadResponse.nullable(),
     })
     .nullable(),
+  /** Svaki gate sa tim da li stoji otvoren i šta još nedostaje (dokument 08 §4). */
+  gates: z.array(z.object({ id: SnakeId, open: z.boolean(), reason: z.string() })),
+  /** Poslednja odluka o prelasku faze, kad je plan stigao do granice (dokument 08 §3). */
+  phase: z
+    .object({
+      lastTransition: z.string().nullable(),
+      attempting: z.string().nullable(),
+      extensions: z.number().int(),
+      reason: z.string(),
+    })
+    .nullable(),
 });
 
 const WorkoutParams = z.object({ id: z.uuid() });

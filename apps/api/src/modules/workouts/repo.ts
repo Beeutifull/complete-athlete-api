@@ -238,6 +238,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
             exerciseId: exerciseSets.exerciseId,
             actualKg: exerciseSets.actualKg,
             actualReps: exerciseSets.actualReps,
+            actualSeconds: exerciseSets.actualSeconds,
             rpe: exerciseSets.rpe,
             completed: exerciseSets.completed,
           })
@@ -428,6 +429,7 @@ export interface FatigueRows {
     exerciseId: string;
     actualKg: number | null;
     actualReps: number | null;
+    actualSeconds: number | null;
     rpe: number | null;
     completed: boolean;
   }[];

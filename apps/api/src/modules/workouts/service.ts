@@ -15,6 +15,7 @@ import {
   answerReview,
   applyPainReport,
   assessFatigue,
+  checkPhaseTransition,
   type Decision,
   type DeloadState,
   decide,
@@ -22,11 +23,14 @@ import {
   deloadExit,
   deloadReturnLoad,
   e1rm,
+  evaluateGates,
   type FatigueAssessment,
+  type GateSpec,
   KNEE_RED_FLAG_QUESTIONS,
   type LiftSession,
   type LiveSafety,
   loadsJoint,
+  type MetricInput,
   type PainClass,
   type PainFlag,
   type PainFollowUpAnswer,
@@ -55,6 +59,7 @@ import {
   stateReturnCaps,
   stateSkillLevels,
   stateZone2Minutes,
+  transitionAt,
   type WeekSchedule,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
@@ -88,6 +93,16 @@ export interface TodayResult {
   painQuestions: PainQuestion[];
   /** Today's fatigue reading and any deload it proposed (document 13 §3, §4). */
   fatigue: FatigueView | null;
+  /** Every gate with whether it stands open and what is still missing (document 08 §4). */
+  gates: { id: string; open: boolean; reason: string }[];
+  /** The last phase decision, when the plan has reached a boundary (document 08 §3). */
+  phase: {
+    lastTransition: string | null;
+    /** The transition being attempted right now, when the plan is at a boundary. */
+    attempting: string | null;
+    extensions: number;
+    reason: string;
+  } | null;
 }
 
 export interface FatigueView {
@@ -200,7 +215,18 @@ export function workoutService(
     state: AssignmentState,
     today: string,
     strengthSessions: ReadonlySet<string>,
-  ): Promise<{ assessment: FatigueAssessment; checkInScores: number[] }> {
+    context: {
+      weekIndex: number;
+      phaseStartFlags: readonly string[];
+      currentFlags: readonly string[];
+      clinical: Readonly<Record<string, number | string | boolean>>;
+    },
+  ): Promise<{
+    assessment: FatigueAssessment;
+    metrics: MetricInput;
+    checkInScores: number[];
+  }> {
+    const { weekIndex, phaseStartFlags, currentFlags, clinical } = context;
     const rows = await repo.fatigueRows(athleteId, addDays(today, -28));
 
     // One entry per (day, exercise): the signals compare sessions, not sets.
@@ -285,8 +311,48 @@ export function workoutService(
         ? { daysOnLevel2: daysBetween(state.deload.startedOn, today) }
         : {}),
     });
+    // Everything the gates of document 08 §4 read, from the rows already in hand.
+    const holds = rows.sets
+      .filter((row) => row.exerciseId === 'dead_hang' && row.actualSeconds !== null)
+      .map((row) => ({
+        exerciseId: row.exerciseId,
+        date: row.date,
+        seconds: row.actualSeconds as number,
+      }));
+    const metrics: MetricInput = {
+      today,
+      weekIndex,
+      strengthSessions: rows.sessions
+        .filter((session) => strengthSessions.has(session.sessionId))
+        .map((session) => ({ date: session.date, status: session.status })),
+      checkIns,
+      flagsAtPhaseStart: phaseStartFlags,
+      flagsNow: currentFlags,
+      painFlags: Object.values(state.pain ?? {}).map((f) => ({
+        joint: f.joint,
+        status: f.status,
+        exerciseIds: f.exerciseIds,
+      })),
+      redFlags: Object.values(state.redFlags ?? {}).map((f) => ({
+        joint: f.joint,
+        setAt: f.setAt,
+        status: f.status,
+      })),
+      zone2: cardioRows.map((row) => ({ date: row.performedOn, minutes: row.minutes })),
+      driftTests: cardioRows
+        .filter((row) => row.driftPct !== null)
+        .map((row) => ({
+          date: row.performedOn,
+          pct: row.driftPct as number,
+          minutes: row.minutes,
+        })),
+      holds,
+      clinical,
+    };
+
     return {
       assessment,
+      metrics,
       checkInScores: checkIns
         .slice()
         .sort((a, b) => (a.date < b.date ? -1 : 1))
@@ -325,6 +391,8 @@ export function workoutService(
           aerobic: null,
           painQuestions: [],
           fatigue: null,
+          gates: [],
+          phase: null,
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -372,6 +440,8 @@ export function workoutService(
           aerobic: null,
           painQuestions: painQuestions(readState(assignment.state).pain, date),
           fatigue: null,
+          gates: [],
+          phase: null,
         };
       }
       let stored = readState(assignment.state);
@@ -395,10 +465,48 @@ export function workoutService(
       // deload proposal today. The plan's own day may run ahead of the wall clock, so only the
       // past is excluded, not the future.
       const realToday = todayIn(athlete.timezone);
-      if (weekIndex > 1 && date >= realToday && stored.fatigue?.on !== date) {
-        const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength));
-        stored = withFatigue(stored, read.assessment, date);
-        stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
+      if (date >= realToday && stored.fatigue?.on !== date) {
+        const parameterValues = assignment.parameterValues as ParameterValues;
+        const clearances = Object.fromEntries(
+          athlete.profile.clinicianClearance.map((name) => [name, true as const]),
+        );
+        const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength), {
+          weekIndex,
+          // Flags the assessment derived are the phase's starting point; the profile is now.
+          // What the assessment derived is the phase's starting point; anything the athlete
+          // added to the profile since is new. Restrictions belong on both sides, or an ACL
+          // noted at intake would read as an injury that appeared this week.
+          phaseStartFlags: [
+            ...parameterValues.flags.mobility,
+            ...parameterValues.flags.restrictions,
+          ],
+          currentFlags: [...parameterValues.flags.mobility, ...athlete.profile.restrictions],
+          clinical: { ...athlete.profile.clinicalMeasures, ...clearances },
+        });
+        // Document 08 §3: at the end of a phase the four conditions decide whether the plan
+        // moves on. The decision is recorded here; repeating the week itself is the next step.
+        stored = checkPhase(stored, read.metrics, weekIndex);
+        // Document 08 §4: gates are decided from history, never from the calendar alone.
+        const gates = evaluateGates(template.gates as GateSpec[], {
+          ...read.metrics,
+          ...(stored.phase?.lastTransition !== undefined
+            ? { lastPhaseTransition: stored.phase.lastTransition }
+            : {}),
+        });
+        stored = {
+          ...stored,
+          openGates: gates.filter((g) => g.open).map((g) => g.id),
+          gateStatus: gates.map((g) => ({ id: g.id, open: g.open, reason: g.reason })),
+        };
+        if (weekIndex > 1) {
+          stored = withFatigue(stored, read.assessment, date);
+          stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
+        } else {
+          stored = {
+            ...stored,
+            fatigue: { on: date, score: 0, level: 0, signals: [], message: '' },
+          };
+        }
         await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
       }
       const live = liveSafety(athlete, stored, exercises);
@@ -438,6 +546,8 @@ export function workoutService(
           aerobic: aerobicView(stored, weekIndex),
           painQuestions: painQuestions(stored.pain, date),
           fatigue: fatigueView(stored),
+          gates: stored.gateStatus ?? [],
+          phase: phaseView(stored),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -453,6 +563,8 @@ export function workoutService(
         aerobic: aerobicView(stored, weekIndex),
         painQuestions: painQuestions(stored.pain, date),
         fatigue: fatigueView(stored),
+        gates: stored.gateStatus ?? [],
+        phase: phaseView(stored),
       };
     },
 
@@ -1131,6 +1243,50 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
 }
 
 /**
+ * The four conditions at a phase boundary (document 08 §3), run once per boundary. A phase that
+ * passes records the transition, which gates may name as a criterion; one that does not records
+ * why and counts the extension, and the third failure asks for a reassessment.
+ */
+function checkPhase(
+  state: AssignmentState,
+  metrics: MetricInput,
+  weekIndex: number,
+): AssignmentState {
+  const transition = transitionAt(weekIndex);
+  if (transition === undefined) return state;
+  // Once per boundary week, whatever the outcome: re-running a failed check on every request
+  // would count a new extension each time and reach "reassess" within minutes.
+  if (state.phase?.checkedForWeek === weekIndex) return state;
+  // Extensions belong to one boundary: a phase that stalled at 2→3 starts fresh at 4→5.
+  const used = state.phase?.attempting === transition ? (state.phase.extensions ?? 0) : 0;
+  const result = checkPhaseTransition(metrics, used);
+  if (result.ok) {
+    return {
+      ...state,
+      phase: {
+        lastTransition: transition,
+        attempting: transition,
+        checkedForWeek: weekIndex,
+        extensions: 0,
+        reason: result.reason,
+      },
+    };
+  }
+  return {
+    ...state,
+    phase: {
+      ...(state.phase?.lastTransition !== undefined
+        ? { lastTransition: state.phase.lastTransition }
+        : {}),
+      attempting: transition,
+      checkedForWeek: weekIndex,
+      extensions: used + 1,
+      reason: result.reason,
+    },
+  };
+}
+
+/**
  * A deload has to end on its own (document 13 §4, §5). Seven days and three check-ins at 18 or
  * above close it, and every exercise comes back at 95% of the weight it had before — never above
  * what the plan already had pending, so a week of rest cannot turn into a jump. Ten days without
@@ -1211,6 +1367,17 @@ function withFatigue(
       signals: assessment.signals,
       reason: assessment.message,
     },
+  };
+}
+
+function phaseView(state: AssignmentState): TodayResult['phase'] {
+  const phase = state.phase;
+  if (!phase?.reason) return null;
+  return {
+    lastTransition: phase.lastTransition ?? null,
+    attempting: phase.attempting ?? null,
+    extensions: phase.extensions ?? 0,
+    reason: phase.reason,
   };
 }
 
