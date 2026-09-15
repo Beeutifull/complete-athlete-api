@@ -161,3 +161,49 @@ postoji, inače `initialLoad` iz e1RM.
    ujutru, to je 36 h. Alternativa je vreme u satima iz istorije treninga; ostavljeno za COM-34 gde vreme postoji.
 4. **REDUCED dva dana zaredom** daje `swapSuggested`; sam raspored ne menja `resolveSession` nego pozivalac (COM-34)
    koji bira Z umesto A/B/C i pomera snagu.
+
+---
+
+# Engine faza 3 (COM-48): lestvice veština, progresija trajanja, aerobna jedinica odlučivanja
+
+Status: implementirano 2026-09-15. Do ovoga `decide()` je vraćao `DEFER` za `duration_progression`,
+`skill_level` i `aerobic_zone2`, pa u Bloku 1 nisu progresirali zgibovi, visovi, L-sit, dip,
+nošenja ni Zone 2 minuti. To je bio veći deo nedelje za povratnika.
+
+## 10. Moduli
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `rules/rule-c.ts` | `ruleC(params, session)`: sekunde za izometrije i visove, metri za nošenja | 06 §6 |
+| `rules/rule-e.ts` | `ruleE(params, session)`: test nivoa pa rad na nivou po `workRule` lestvice | 06 §8, 11 |
+
+`Decision` je dobio `targetDuration` (sekunde ili metri za sledeći put), `nextSkillLevel`, `skillId`
+i `skillTest`, a `DecisionAction` dve vrednosti: `PROGRESS_LEVEL` i `REGRESS_LEVEL`.
+
+## 11. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | Kalibracija se primenjuje **samo** na `rpe_based` i `double_progression` | Kalibracija je o opterećenju (05 §5). Vis od 35 s i zgib nemaju težinu koju bi kalibrisala, a ranije su u nedeljama 1–2 dobijali `CALIBRATE` umesto svoje progresije, pa lestvice nisu krenule pre nedelje 3. |
+| 2 | Lestvica, a ne šablon, bira vežbu i dozu `skill_level` slota | Dokument 11 §1: nivo nosi `exerciseId` i `work`. Plan piše `pull_up` kao ime slota; na nivou 4 atleta zapravo radi `band_assisted_pull_up`, a na dip nivou 1 `dip_support_hold`. Bez ovoga bi aplikacija tražila dip od nekoga ko ga još ne može. |
+| 3 | Početni cilj trajanja dolazi iz procene (`ParameterValues.skillTargets`), ne sa dna nivoa | Referentni atlet drži vis 35 s, a nivo 2 kreće od 30. Bez ovoga bi prva nedelja bila lakša nego što treba i lestvica bi kasnila nedelju dana (dokument 11 §9, §10). Cilj se odseca na izlazni uslov nivoa. |
+| 4 | Plafon trajanja na skill nivou **ne** prelazi nivo sam | Plafon nivoa je isti broj kao izlazni uslov. Jedna sesija na plafonu je jedan pogodak testa; nivo se menja tek na drugi, po 06 §8. Inače bi jedan dobar dan preskočio nivo. |
+| 5 | `screening: true` na nivou (dip nivo 1) | Dokument 11 §3: taj nivo je provera pozicije, ne trening, pa jedan čist test (≥ 30 s na RPE ≤ 7) diže nivo bez druge potvrde i bez čekanja dve sesije. Izraženo kao polje u lestvici, ne kao poseban slučaj za `dip` u kodu. |
+| 6 | `strict` kolona na `exercise_sets` | Dokument 11 §8.4: nestroga ponavljanja se ne broje. Bez toga bi zamah na šestom zgibu prošao kao test nivoa. `null` znači "nije označeno" i broji se kao strogo. |
+| 7 | `aerobic_zone2` u `decide()` vraća `HOLD` sa objašnjenjem, ne `DEFER` | Jedinica odlučivanja je nedelja (06 §7). U praksi se Zone 2 blok beleži kroz `POST /workouts/:id/cardio`, pa slot nema serije i odluka po vežbi se i ne pravi; grana postoji da poziv sa serijama ne laže da je progresirao. |
+| 8 | Stanje dodele: verzija 2 | Dodati su `exercises[].targetDuration` i `skills[skillId]` (nivo, pogoci izlaza po nedeljama, niz propuštenih ulaza, brojač sesija na nivou). Čisto aditivno, pa `readState` čita v1 bez migracije podataka. |
+
+## 12. Testovi
+
+- Dokument 06 §6: vis 32 / 30 / 30 → 35 s; 35 / 35 / 28 → HOLD; serija ispod 70% → DECREASE; nošenje
+  3 × 40 m → +4 kg po ruci uz distancu koja ostaje.
+- Dokument 06 §8 i 11 §10, referentni atlet kroz pet nedelja na pravoj bazi: pull-up 3 / 3 / 2 → 4 / 3 / 3 →
+  **5** / 4 / 3 (prvi izlaz) → **5** / 4 / 4 (drugi izlaz) → nivo 6 sa radom od 5 ponavljanja; vis 35 → 40 s;
+  tuck L-sit 12 → 17 s; dip support hold 30 s na RPE 7 → nivo 2 već sledeće sesije.
+- Prve dve sesije na nivou i slab check-in ne nose test (11 §8.6, §8.7); nestrogo ponavljanje ne prolazi test.
+
+## 13. Šta ostaje
+
+Pravilo D (nedeljna aerobna odluka, 06 §7) ima pripremljeno mesto: `AthleteState.zone2Minutes`
+prepisuje `zone2Minutes` tabelu iz plana, a `Decision.nextZone2Minutes` prenosi rezultat. Sama
+nedeljna funkcija i njeno pozivanje na otvaranju nove nedelje idu u COM-52.

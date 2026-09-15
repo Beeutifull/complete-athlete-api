@@ -14,6 +14,7 @@ import type {
 import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
 import type { RoundingOptions } from './rounding.js';
+import { levelOf, type SkillLevelSpec } from './rules/rule-e.js';
 
 /**
  * Safety facts read fresh on every resolve, never frozen into the assignment (COM-47):
@@ -32,13 +33,27 @@ export interface LiveSafety {
 export interface AthleteState {
   /** Last engine decision per exercise (nextKg); wins over the assessment-derived load. */
   loads?: Readonly<Record<string, number>> | undefined;
+  /** Rule C: seconds or metres the last decision set, per exercise. */
+  durations?: Readonly<Record<string, number>> | undefined;
+  /** Rule E: current level per ladder; wins over the level the assessment derived. */
+  skillLevels?: Readonly<Record<string, number>> | undefined;
+  /** Rule D: Zone 2 minutes per session id for this week, when the engine capped the plan. */
+  zone2Minutes?: Readonly<Record<string, number>> | undefined;
   openGates?: readonly string[] | undefined;
   missingEquipment?: readonly string[] | undefined;
+}
+
+/** One skill ladder as the resolver needs it (structural mirror of domain `SkillLadder`). */
+export interface SkillLadderSpec {
+  skillId: string;
+  levels: readonly SkillLevelSpec[];
 }
 
 export interface AthleteContext {
   parameterValues: ParameterValues;
   exercises: ReadonlyMap<string, Exercise>;
+  /** Skill ladders by id (document 11); a `skill_level` slot takes its exercise and dose from here. */
+  skills?: ReadonlyMap<string, SkillLadderSpec> | undefined;
   state?: AthleteState | undefined;
   /** Overrides the restrictions frozen in `parameterValues`; progression parameters stay frozen. */
   live?: LiveSafety | undefined;
@@ -76,6 +91,8 @@ export interface SlotRule extends SlotPosition {
   progression: ExerciseSlot['progression'];
   /** Load the plan prescribed for this session, when it could be derived. */
   plannedKg: number | undefined;
+  /** `skill_level` slots: the level the athlete trained at, so `finish` scores the right test. */
+  skillLevel?: number | undefined;
 }
 
 export interface ResolvedDetail {
@@ -132,14 +149,16 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
       const merged = applyOverrides(slot, ctx);
       const resolved = resolveMergedSlot(merged, section.type, ctx);
       if (!resolved) continue;
+      const level = currentSkillLevel(merged, ctx);
       slotRules.push({
         sectionIndex,
         slotIndex: slots.length,
-        exerciseId: merged.exerciseId,
+        exerciseId: resolved.exerciseId,
         sectionType: section.type,
         prescription: merged.prescription,
         progression: merged.progression,
         plannedKg: resolved.loadKg,
+        ...(level !== undefined ? { skillLevel: level.levelId } : {}),
       });
       slots.push(resolved);
     }
@@ -268,13 +287,31 @@ function conditionHolds(override: SlotOverride, ctx: Ctx): boolean {
   return true;
 }
 
+/**
+ * The level the athlete trains at on a `skill_level` slot: the engine state first, then the
+ * level the assessment derived (document 11 §9), then the bottom of the ladder.
+ */
+function currentSkillLevel(slot: ExerciseSlot, ctx: Ctx): SkillLevelSpec | undefined {
+  const rule = slot.progression;
+  if (rule.type !== 'skill_level') return undefined;
+  const ladder = ctx.input.athlete.skills?.get(rule.skillId);
+  if (!ladder) return undefined;
+  const state = ctx.input.athlete.state?.skillLevels?.[rule.skillId];
+  const derived = ctx.input.athlete.parameterValues.skillLevels[rule.skillId];
+  const levelId = state ?? derived ?? ladder.levels[0]?.levelId ?? 1;
+  return levelOf(ladder.levels, levelId) ?? ladder.levels[0];
+}
+
 function resolveMergedSlot(
   slot: ExerciseSlot,
   sectionType: ResolvedSection['type'],
   ctx: Ctx,
 ): ResolvedSlot | null {
-  const exercise = ctx.input.athlete.exercises.get(slot.exerciseId);
-  if (!exercise) throw new RangeError(`exercise '${slot.exerciseId}' missing from the library`);
+  const level = currentSkillLevel(slot, ctx);
+  // Document 11 §1: the ladder, not the template, names the exercise and the dose of a skill slot.
+  const exerciseId = level?.exerciseId ?? slot.exerciseId;
+  const exercise = ctx.input.athlete.exercises.get(exerciseId);
+  if (!exercise) throw new RangeError(`exercise '${exerciseId}' missing from the library`);
   // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)
   if (ctx.aclRestricted && exercise.aclClassification === 'GATED') return null;
   if (blockedByRedFlag(exercise.id, ctx)) return null;
@@ -284,7 +321,7 @@ function resolveMergedSlot(
   const week = ctx.week;
   const pv = ctx.input.athlete.parameterValues;
 
-  let sets = p.sets + (week?.setsDelta?.[sectionType] ?? 0);
+  let sets = (level?.work.sets ?? p.sets) + (week?.setsDelta?.[sectionType] ?? 0);
   if (sectionType === 'SKILL' && week?.skillSets !== undefined) sets = week.skillSets;
 
   const minutes = typeof p.minutes === 'object' ? weekMinutes(p.minutes.fromWeek, ctx) : p.minutes;
@@ -300,13 +337,15 @@ function resolveMergedSlot(
     exercise.pattern === 'CARRY' &&
     (exercise.stepMode === 'pair' || exercise.equipment.includes('dumbbell'));
 
+  const dose = resolveDose(p, level, exerciseId, ctx);
+
   return {
-    exerciseId: slot.exerciseId,
+    exerciseId,
     ...(slot.variant !== undefined ? { variant: slot.variant } : {}),
     sets,
-    ...(p.reps !== undefined ? { reps: p.reps } : {}),
-    ...(p.seconds !== undefined ? { seconds: p.seconds } : {}),
-    ...(p.meters !== undefined ? { meters: p.meters } : {}),
+    ...(dose.reps !== undefined ? { reps: dose.reps } : {}),
+    ...(dose.seconds !== undefined ? { seconds: dose.seconds } : {}),
+    ...(dose.meters !== undefined ? { meters: dose.meters } : {}),
     ...(minutes !== undefined ? { minutes } : {}),
     ...(loadKg !== undefined ? { loadKg } : {}),
     ...(p.perSide ? { perSide: true } : {}),
@@ -323,10 +362,44 @@ function resolveMergedSlot(
   };
 }
 
+/**
+ * Reps, seconds or metres for the coming session: the level's work when the slot is a skill
+ * slot, then the running target the last decision left (Rule C, document 06 §6), then the
+ * prescription as written.
+ */
+function resolveDose(
+  p: ExerciseSlot['prescription'],
+  level: SkillLevelSpec | undefined,
+  exerciseId: string,
+  ctx: Ctx,
+): { reps?: ResolvedSlot['reps']; seconds?: number; meters?: number } {
+  const target = ctx.input.athlete.state?.durations?.[exerciseId];
+  const measured = ctx.input.athlete.parameterValues.skillTargets?.[exerciseId];
+  if (level) {
+    const work = level.work;
+    if (work.seconds !== undefined) {
+      const ceiling = level.exit.kind === 'seconds' ? level.exit.value : undefined;
+      const start = Math.max(work.seconds, measured ?? 0);
+      return { seconds: target ?? (ceiling !== undefined ? Math.min(start, ceiling) : start) };
+    }
+    if (work.reps === 'to_rir_2' || work.reps === undefined)
+      return p.reps !== undefined ? { reps: p.reps } : {};
+    if (typeof work.reps === 'number') return { reps: work.reps };
+    return { reps: [work.reps[0] as number, work.reps[1] as number] };
+  }
+  return {
+    ...(p.reps !== undefined ? { reps: p.reps } : {}),
+    ...(p.seconds !== undefined ? { seconds: target ?? p.seconds } : {}),
+    ...(p.meters !== undefined ? { meters: target ?? p.meters } : {}),
+  };
+}
+
 function weekMinutes(ref: string, ctx: Ctx): number {
   const [table, sessionId] = ref.split('.');
   if (table !== 'zone2Minutes' || !sessionId)
     throw new RangeError(`unsupported minutes reference '${ref}'`);
+  const capped = ctx.input.athlete.state?.zone2Minutes?.[sessionId];
+  if (capped !== undefined) return capped;
   const minutes = ctx.week?.zone2Minutes?.[sessionId];
   if (minutes === undefined) {
     throw new RangeError(

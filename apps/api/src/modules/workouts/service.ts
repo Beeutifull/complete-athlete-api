@@ -25,9 +25,12 @@ import {
   recordDecision,
   resolveDetailed,
   resolveSession,
+  type SkillLadderSpec,
   type SlotRule,
   scheduleWeek,
+  stateDurations,
   stateLoads,
+  stateSkillLevels,
   type WeekSchedule,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
@@ -72,9 +75,10 @@ export function workoutService(
       const date = dateParam ?? todayIn(athlete.timezone);
       const assignment = await assignments.active(athleteId);
       if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
-      const [template, exercises] = await Promise.all([
+      const [template, exercises, skills] = await Promise.all([
         content.template(assignment.templateId, assignment.templateVersion),
         content.exercises(),
+        content.skills(),
       ]);
 
       const dayOffset = daysBetween(assignment.startDate, date);
@@ -143,6 +147,8 @@ export function workoutService(
       const live = liveSafety(athlete, stored);
       const state = {
         loads: stateLoads(stored),
+        durations: stateDurations(stored),
+        skillLevels: stateSkillLevels(stored),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
       };
@@ -155,6 +161,7 @@ export function workoutService(
         athlete: {
           parameterValues: assignment.parameterValues as ParameterValues,
           exercises,
+          skills: skills as ReadonlyMap<string, SkillLadderSpec>,
           state,
           live,
         },
@@ -309,9 +316,10 @@ export function workoutService(
         return { workout, decisions: storedDecisions(state, workoutId), alreadyFinished: true };
       }
 
-      const [template, exercises] = await Promise.all([
+      const [template, exercises, skills] = await Promise.all([
         content.template(assignment.templateId, assignment.templateVersion),
         content.exercises(),
+        content.skills(),
       ]);
       const athlete = await access.assertAccess(userId, workout.athleteId);
       const { slotRules } = resolveDetailed({
@@ -323,7 +331,12 @@ export function workoutService(
         athlete: {
           parameterValues: assignment.parameterValues as ParameterValues,
           exercises,
-          state: { loads: stateLoads(state) },
+          skills: skills as ReadonlyMap<string, SkillLadderSpec>,
+          state: {
+            loads: stateLoads(state),
+            durations: stateDurations(state),
+            skillLevels: stateSkillLevels(state),
+          },
           live: liveSafety(athlete, state),
         },
       });
@@ -371,10 +384,17 @@ export function workoutService(
             sets: logged.map((s) => ({
               reps: s.actualReps ?? 0,
               kg: s.actualKg ?? undefined,
+              seconds: s.actualSeconds ?? undefined,
+              meters: s.actualMeters ?? undefined,
+              strict: s.strict ?? undefined,
               rpe: s.rpe ?? undefined,
               completed: s.completed,
             })),
             step: { mode: exercise.stepMode, kg: exercise.stepKg },
+            // Rule C and Rule E measure against what the session actually prescribed.
+            ...(targetDurationOf(state, exerciseId, slotSets[0]) !== undefined
+              ? { targetDuration: targetDurationOf(state, exerciseId, slotSets[0]) }
+              : {}),
           },
           ...(workout.phase === 'CALIBRATION'
             ? {
@@ -384,6 +404,16 @@ export function workoutService(
               }
             : {}),
           ...(retrainingFor(parameterValues, state, exerciseId, planWeek) ?? {}),
+          ...skillInput(rule, skills, state, parameterValues, {
+            weekIndex: planWeek,
+            // Document 11 §8: the test is the FIRST set of the SKILL section, and it does not
+            // run under a REDUCED check-in, in a deload, or with a pain flag on the ladder.
+            testable:
+              logged[0]?.setIndex === 1 &&
+              readiness?.signal !== 'REDUCED' &&
+              workout.phase !== 'DELOAD' &&
+              !painful.has(exerciseId),
+          }),
         });
         state = recordDecision({
           state,
@@ -513,6 +543,49 @@ export interface HistoryResult {
   sessions: HistorySession[];
   e1rmTrend: { date: string; e1rm: number }[];
   best: HistorySession['sets'][number] | null;
+}
+
+/** Rule C target: the running one from the state, else the seconds or metres the plan showed. */
+function targetDurationOf(
+  state: AssignmentState,
+  exerciseId: string,
+  first: SetRow | undefined,
+): number | undefined {
+  return (
+    state.exercises[exerciseId]?.targetDuration ??
+    first?.plannedSeconds ??
+    first?.plannedMeters ??
+    undefined
+  );
+}
+
+/**
+ * Rule E input (document 06 §8): the ladder from the content, and where the athlete stands on
+ * it. The level comes from the engine state, then from the level the assessment derived, then
+ * from the bottom of the ladder; the counters start empty for a ladder never trained before.
+ */
+function skillInput(
+  rule: SlotRule,
+  skills: ReadonlyMap<string, SkillLadderSpec>,
+  state: AssignmentState,
+  pv: ParameterValues,
+  window: { weekIndex: number; testable: boolean },
+): { skill: NonNullable<Parameters<typeof decide>[0]['skill']> } | undefined {
+  const r = rule.progression;
+  if (r.type !== 'skill_level') return undefined;
+  const ladder = skills.get(r.skillId);
+  if (!ladder) return undefined;
+  const stored = state.skills?.[r.skillId];
+  const level =
+    stored?.level ?? rule.skillLevel ?? pv.skillLevels[r.skillId] ?? ladder.levels[0]?.levelId ?? 1;
+  return {
+    skill: {
+      ladder: ladder.levels,
+      state: { ...stored, level },
+      weekIndex: window.weekIndex,
+      testable: window.testable,
+    },
+  };
 }
 
 /** Applies the freeze window a hard decrease set: no programmed step while it lasts (document 06 §4). */

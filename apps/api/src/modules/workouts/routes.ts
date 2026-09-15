@@ -37,6 +37,7 @@ const SetResponse = z.object({
   actualMeters: z.number().int().nullable(),
   rpe: z.number().nullable(),
   completed: z.boolean(),
+  strict: z.boolean().nullable(),
   note: z.string().nullable(),
   loggedAt: z.iso.datetime().nullable(),
 });
@@ -44,9 +45,24 @@ const SetResponse = z.object({
 const DecisionResponse = z.object({
   exerciseId: SnakeId,
   sectionType: z.string(),
-  action: z.enum(['INCREASE', 'HOLD', 'DECREASE', 'CALIBRATE', 'DELOAD', 'PAIN_FLOW', 'DEFER']),
+  action: z.enum([
+    'INCREASE',
+    'HOLD',
+    'DECREASE',
+    'CALIBRATE',
+    'DELOAD',
+    'PAIN_FLOW',
+    'DEFER',
+    'PROGRESS_LEVEL',
+    'REGRESS_LEVEL',
+  ]),
   nextKg: z.number().optional(),
   targetReps: z.array(z.number().int()).optional(),
+  /** Rule C: seconds or metres to aim for next time (document 06 §6). */
+  targetDuration: z.number().optional(),
+  /** Rule E: ladder and level for the next session (document 06 §8). */
+  skillId: SnakeId.optional(),
+  nextSkillLevel: z.number().int().optional(),
   reason: z.string(),
   readinessOverrode: z.enum(['INCREASE', 'DECREASE']).optional(),
   avgRpe: z.number().optional(),
@@ -178,6 +194,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           actualMeters: z.number().int().min(0).max(100_000).nullable().optional(),
           rpe: Rpe.nullable().optional(),
           completed: z.boolean().optional(),
+          /** Skill test set: false when the reps broke the strict standard (document 11 §8.4). */
+          strict: z.boolean().nullable().optional(),
           note: z.string().max(500).nullable().optional(),
           /** Substitution (document 09): the slot keeps its planned exercise for history. */
           exerciseId: SnakeId.optional(),

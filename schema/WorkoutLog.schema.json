@@ -165,6 +165,10 @@
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
+                "plannedMeters": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
                 "actualReps": {
                   "type": "integer",
                   "minimum": 0,
@@ -177,6 +181,13 @@
                 "actualSeconds": {
                   "type": "number",
                   "minimum": 0
+                },
+                "actualMeters": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "strict": {
+                  "type": "boolean"
                 },
                 "rpe": {
                   "type": "number",

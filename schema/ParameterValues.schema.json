@@ -99,6 +99,18 @@
         "maximum": 9007199254740991
       }
     },
+    "skillTargets": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
     "trainingStatus": {
       "type": "string",
       "enum": [

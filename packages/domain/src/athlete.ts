@@ -128,6 +128,12 @@ export const ParameterValues = z.object({
     })
     .default({ mobility: [], restrictions: [], clinicianClearance: [] }),
   skillLevels: z.record(SnakeId, z.number().int().positive()).default({}),
+  /**
+   * Seconds the assessment measured on a hold, per exercise id (document 11 §9). The work at a
+   * level starts here instead of at the ladder's opening dose, so an athlete who already holds
+   * 35 s does not spend a week back at 30.
+   */
+  skillTargets: z.record(SnakeId, z.number().positive()).default({}),
   trainingStatus: TrainingStatus,
   retrainingWeeks: z.number().int().min(0).max(12).optional(),
   oldWorkingLoads: z

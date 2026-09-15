@@ -78,16 +78,87 @@ describe('decide order (document 06 §3)', () => {
     expect(d).toMatchObject({ action: 'INCREASE', nextKg: 72.5, targetReps: [8, 8, 8] });
   });
 
-  it.each([
-    'duration_progression',
-    'aerobic_zone2',
-    'skill_level',
-    'vo2_interval',
-    'none',
-  ] as const)('%s defers until its phase', (type) => {
+  it.each(['vo2_interval', 'none'] as const)('%s defers until its phase', (type) => {
     const d = decide({ ...base, rule: { type } });
     expect(d).toMatchObject({ action: 'DEFER', nextKg: 70 });
     expect(d.reason).toContain(type);
+  });
+
+  it('routes duration_progression to Rule C (document 06 §6)', () => {
+    const d = decide({
+      ...base,
+      rule: { type: 'duration_progression', targetSeconds: 30, stepSeconds: 5, sets: 3, maxRpe: 8 },
+      session: {
+        ...base.session,
+        sets: [
+          { reps: 1, seconds: 32, rpe: 7 },
+          { reps: 1, seconds: 30, rpe: 7 },
+          { reps: 1, seconds: 30, rpe: 7 },
+        ],
+      },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 35 });
+  });
+
+  it('takes the Rule C target from the state when it moved past the prescription', () => {
+    const d = decide({
+      ...base,
+      rule: { type: 'duration_progression', targetSeconds: 30, stepSeconds: 5, sets: 3, maxRpe: 8 },
+      session: {
+        ...base.session,
+        targetDuration: 40,
+        sets: [
+          { reps: 1, seconds: 40, rpe: 7 },
+          { reps: 1, seconds: 40, rpe: 7 },
+          { reps: 1, seconds: 40, rpe: 7 },
+        ],
+      },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 45 });
+  });
+
+  it('routes skill_level to Rule E when the ladder is loaded (document 06 §8)', () => {
+    const ladder = [
+      {
+        levelId: 1,
+        name: 'Dead hang do 30 s',
+        exerciseId: 'dead_hang',
+        entry: { kind: 'none' } as const,
+        exit: { kind: 'seconds', value: 30 } as const,
+        work: { sets: 3, seconds: 15, stepSeconds: 5, maxRpe: 8 },
+        workRule: 'duration_progression',
+      },
+    ];
+    const d = decide({
+      ...base,
+      rule: { type: 'skill_level', skillId: 'hang', maxRpe: 8 },
+      skill: {
+        ladder,
+        state: { level: 1, sessionsOnLevel: 3, targetSeconds: 20 },
+        weekIndex: 3,
+      },
+      session: {
+        ...base.session,
+        sets: [
+          { reps: 1, seconds: 20, rpe: 7 },
+          { reps: 1, seconds: 20, rpe: 7 },
+          { reps: 1, seconds: 20, rpe: 7 },
+        ],
+      },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 25, nextSkillLevel: 1 });
+  });
+
+  it('skill_level without a loaded ladder defers instead of guessing', () => {
+    const d = decide({ ...base, rule: { type: 'skill_level', skillId: 'hang' } });
+    expect(d.action).toBe('DEFER');
+    expect(d.reason).toContain('hang');
+  });
+
+  it('aerobic_zone2 holds: the decision unit is the week (document 06 §7)', () => {
+    const d = decide({ ...base, rule: { type: 'aerobic_zone2' } });
+    expect(d.action).toBe('HOLD');
+    expect(d.reason).toContain('nedelj');
   });
 });
 

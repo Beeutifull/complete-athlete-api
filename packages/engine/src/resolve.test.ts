@@ -361,3 +361,76 @@ describe('live safety parameters (COM-47)', () => {
     expect(present).toContain('dead_hang');
   });
 });
+
+// ------------------------------------------------- COM-48: lestvice i ciljevi trajanja u planu
+
+const ladders = new Map(seed.skills.map((s) => [s.skillId, s]));
+
+const resolveWithLadders = (
+  week: number,
+  sessionId: string,
+  state?: Parameters<typeof resolveSession>[0]['athlete']['state'],
+) =>
+  resolveSession({
+    template,
+    blockId: 'block_1',
+    weekIndex: week,
+    sessionId,
+    date: '2026-09-14',
+    athlete: { parameterValues: reference, exercises, skills: ladders, state },
+  });
+
+describe('skill slots take their exercise and dose from the ladder (documents 06 §8, 11 §1)', () => {
+  it('dip slot on level 1 shows the support hold, not the dip', () => {
+    // dokument 11 §3: svi ulaze na nivo 1; referentni atlet ima dip nivo 1
+    const c = resolveWithLadders(1, 'C');
+    const ids = c.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(ids).toContain('dip_support_hold');
+    expect(ids).not.toContain('dip');
+    const hold = slot(c, 'dip_support_hold');
+    expect(hold.sets).toBe(3);
+    // dokument 11 §3: support hold kreće od 10–15 s; seed nosi 15
+    expect(hold.seconds).toBe(15);
+  });
+
+  it('hang slot on level 2 keeps the dead hang and its 30 s start', () => {
+    const hang = slot(resolveWithLadders(1, 'C'), 'dead_hang', 'SKILL');
+    expect(hang.seconds).toBe(30);
+  });
+
+  it('the level in the engine state wins over the level the assessment derived', () => {
+    const c = resolveWithLadders(5, 'C', { skillLevels: { dip: 2 } });
+    const ids = c.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(ids).toContain('band_assisted_dip');
+    expect(ids).not.toContain('dip_support_hold');
+  });
+
+  it('a duration target the engine set replaces the one the ladder starts from', () => {
+    const hang = slot(
+      resolveWithLadders(3, 'C', { durations: { dead_hang: 45 } }),
+      'dead_hang',
+      'SKILL',
+    );
+    expect(hang.seconds).toBe(45);
+  });
+});
+
+describe('Rule C and Rule D targets carried by the state (documents 06 §6, §7)', () => {
+  it('a carry shows the metres of the last decision, not the prescription', () => {
+    const carry = slot(
+      resolveWithLadders(3, 'B', { durations: { suitcase_carry: 40 } }),
+      'suitcase_carry',
+    );
+    expect(carry.meters).toBe(40);
+  });
+
+  it('Zone 2 minutes capped by the weekly rule replace the plan table', () => {
+    const z = slot(resolveWithLadders(3, 'Z', { zone2Minutes: { Z: 35 } }), 'bike', 'ZONE_2');
+    expect(z.minutes).toBe(35);
+  });
+
+  it('without a weekly decision the plan table still drives the minutes', () => {
+    const z = slot(resolveWithLadders(3, 'Z'), 'bike', 'ZONE_2');
+    expect(z.minutes).toBe(40);
+  });
+});

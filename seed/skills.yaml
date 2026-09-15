@@ -102,7 +102,10 @@ skills:
         exerciseId: dip_support_hold
         entry: { kind: none }
         exit: { kind: seconds, value: 30 }
-        work: { sets: 3, seconds: 15, maxRpe: 8, perWeek: [1, 1] }
+        # Dokument 11 §3: nivo 1 je provera pozicije, ne trening. Prva serija prve sesije C je
+        # test; ≥ 30 s na RPE ≤ 7 diže na nivo 2 bez druge potvrde. maxRpe je zato 7, ne 8.
+        screening: true
+        work: { sets: 3, seconds: 15, maxRpe: 7, perWeek: [1, 1] }
         workRule: duration_progression
         typicalWeeks: [1, 3]
       - levelId: 2
@@ -199,7 +202,7 @@ skills:
         exerciseId: tuck_l_sit
         entry: { kind: none }
         exit: { kind: seconds, value: 10 }
-        work: { sets: 3, seconds: 5, maxRpe: 8, perWeek: [1, 2] }
+        work: { sets: 3, seconds: 5, stepSeconds: 3, maxRpe: 8, perWeek: [1, 2] }
         workRule: duration_progression
         typicalWeeks: [2, 4]
       - levelId: 2
@@ -215,7 +218,7 @@ skills:
         exerciseId: one_leg_l_sit
         entry: { kind: seconds, value: 30, note: "tuck 30 s" }
         exit: { kind: seconds, value: 20, note: "20 s po strani, obe strane iste sesije" }
-        work: { sets: 3, seconds: 8, maxRpe: 8, perWeek: [1, 2] }
+        work: { sets: 3, seconds: 8, stepSeconds: 3, maxRpe: 8, perWeek: [1, 2] }
         workRule: duration_progression
         typicalWeeks: [4, 8]
       - levelId: 4
@@ -223,7 +226,7 @@ skills:
         exerciseId: l_sit
         entry: { kind: seconds, value: 20, note: "one-leg 20 s po strani" }
         exit: { kind: seconds, value: 10, note: "10 s pun L-sit" }
-        work: { sets: 3, seconds: 3, maxRpe: 8, perWeek: [1, 2] }
+        work: { sets: 3, seconds: 3, stepSeconds: 2, maxRpe: 8, perWeek: [1, 2] }
         workRule: duration_progression
         typicalWeeks: [4, 8]
       - levelId: 5
@@ -231,7 +234,7 @@ skills:
         exerciseId: l_sit
         entry: { kind: seconds, value: 10 }
         exit: { kind: seconds, value: 30, note: "vrh lestvice u V1" }
-        work: { sets: 3, seconds: 10, maxRpe: 8, perWeek: [1, 2] }
+        work: { sets: 3, seconds: 10, stepSeconds: 3, maxRpe: 8, perWeek: [1, 2] }
         workRule: duration_progression
         typicalWeeks: [8, 16]
 

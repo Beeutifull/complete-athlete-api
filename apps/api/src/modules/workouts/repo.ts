@@ -324,6 +324,8 @@ export interface SetRow {
   actualMeters: number | null;
   rpe: number | null;
   completed: boolean;
+  /** Skill test set: false marks reps that broke the strict standard (document 11 §8.4). */
+  strict: boolean | null;
   note: string | null;
   loggedAt: Date | null;
 }
@@ -335,6 +337,7 @@ export interface SetPatch {
   actualMeters?: number | null | undefined;
   rpe?: number | null | undefined;
   completed?: boolean | undefined;
+  strict?: boolean | null | undefined;
   note?: string | null | undefined;
   exerciseId?: string | undefined;
   plannedExerciseId?: string | null | undefined;
@@ -367,6 +370,7 @@ export const setColumns = {
   actualMeters: exerciseSets.actualMeters,
   rpe: exerciseSets.rpe,
   completed: exerciseSets.completed,
+  strict: exerciseSets.strict,
   note: exerciseSets.note,
   loggedAt: exerciseSets.loggedAt,
 };

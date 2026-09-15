@@ -5,7 +5,11 @@ export type DecisionAction =
   | 'CALIBRATE'
   | 'DELOAD'
   | 'PAIN_FLOW'
-  | 'DEFER';
+  | 'DEFER'
+  /** Rule C at its ceiling, or Rule E moving up a skill ladder (documents 06 §6, §8). */
+  | 'PROGRESS_LEVEL'
+  /** Rule E: the level's entry criterion was missed in two consecutive tests. */
+  | 'REGRESS_LEVEL';
 
 /** What the engine tells the app after a session, for one exercise (document 06 §2, §11). */
 export interface Decision {
@@ -28,4 +32,14 @@ export interface Decision {
   aboveTarget?: boolean | undefined;
   /** Calibration only: average actual RPE − planned RPE (document 05 §5). */
   calibrationDelta?: number | undefined;
+  /** Rule C: seconds or metres to aim for next time. */
+  targetDuration?: number | undefined;
+  /** Rule E: the level to train at next time (document 06 §8). */
+  nextSkillLevel?: number | undefined;
+  /** Rule E: the ladder the decision belongs to. */
+  skillId?: string | undefined;
+  /** Rule E: what the test set showed, so `recordDecision` can move the two counters. */
+  skillTest?: { tested: boolean; value: number; exitMet: boolean; entryMet: boolean } | undefined;
+  /** Rule D: Zone 2 minutes per session id for the coming week (document 06 §7). */
+  nextZone2Minutes?: Record<string, number> | undefined;
 }
