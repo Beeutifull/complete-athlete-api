@@ -43,6 +43,21 @@ export interface ExerciseState {
   lastLiftedKg?: number | undefined;
 }
 
+export interface PhaseState {
+  /** The transition last made, as `"4->5"`; gates may name it as a criterion. */
+  lastTransition?: string | undefined;
+  /**
+   * One entry per boundary, keyed by its label. Kept per boundary and re-judged once a day, so a
+   * phase that failed on Monday can still close on Friday, and revisiting an earlier week cannot
+   * reset a later one's counter.
+   */
+  checks?: Record<string, { checkedOn: string; failedWeeks: number[] }> | undefined;
+  /** Mobility and movement flags when the current phase began; new ones block the transition. */
+  flagsAtStart?: string[] | undefined;
+  /** Why the phase did not close, for the athlete. */
+  reason?: string | undefined;
+}
+
 export interface DeloadState {
   level: 2 | 3;
   /** Proposed by the engine, not yet answered by the athlete (document 13 §4). */
@@ -85,6 +100,17 @@ export interface AssignmentState {
   skills?: Record<string, SkillState> | undefined;
   /** Zone 2 dose the weekly rule allowed, and what it saw (document 06 §7). */
   aerobic?: AerobicState | undefined;
+  /**
+   * The day the daily pass (gates, phase, fatigue) last ran. Its own field, not a flag borrowed
+   * from another domain: week one has no fatigue reading, and inventing an empty one to make a
+   * cache work would hand the client a reading that was never taken.
+   */
+  checkedOn?: string | undefined;
+  /**
+   * The athlete profile as it stood when that pass ran. A clearance written at noon has to open
+   * its gate at noon, not tomorrow; the same goes for a restriction added mid-block.
+   */
+  checkedProfileAt?: string | undefined;
   /** An open deload: proposed, accepted or running (document 13 §4). */
   deload?: DeloadState | undefined;
   /**
@@ -94,8 +120,12 @@ export interface AssignmentState {
   fatigue?:
     | { on: string; score: number; level: number; signals: string[]; message: string }
     | undefined;
-  /** Gates opened so far (document 08 §4); phase 4 fills this. */
+  /** Gates that stand open right now (document 08 §4), re-decided once a day. */
   openGates?: string[] | undefined;
+  /** Every gate with why it is where it is, so the athlete sees what is missing, not only that. */
+  gateStatus?: { id: string; open: boolean; reason: string }[] | undefined;
+  /** Phase transitions the plan has made, and how many weeks a phase was extended (document 08 §3). */
+  phase?: PhaseState | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
   missingEquipment?: string[] | undefined;
 }
@@ -118,11 +148,15 @@ export function readState(raw: unknown): AssignmentState {
     exercises,
     ...(s.skills ? { skills: s.skills } : {}),
     ...(s.aerobic ? { aerobic: s.aerobic } : {}),
+    ...(s.checkedOn ? { checkedOn: s.checkedOn } : {}),
+    ...(s.checkedProfileAt ? { checkedProfileAt: s.checkedProfileAt } : {}),
     ...(s.deload ? { deload: s.deload } : {}),
     ...(s.fatigue ? { fatigue: s.fatigue } : {}),
     ...(s.pain ? { pain: s.pain } : {}),
     ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
+    ...(s.gateStatus ? { gateStatus: s.gateStatus } : {}),
+    ...(s.phase ? { phase: s.phase } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
 }

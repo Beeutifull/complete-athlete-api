@@ -15,6 +15,7 @@ import {
   answerReview,
   applyPainReport,
   assessFatigue,
+  checkPhaseTransition,
   type Decision,
   type DeloadState,
   decide,
@@ -22,11 +23,14 @@ import {
   deloadExit,
   deloadReturnLoad,
   e1rm,
+  evaluateGates,
   type FatigueAssessment,
+  type GateSpec,
   KNEE_RED_FLAG_QUESTIONS,
   type LiftSession,
   type LiveSafety,
   loadsJoint,
+  type MetricInput,
   type PainClass,
   type PainFlag,
   type PainFollowUpAnswer,
@@ -55,6 +59,7 @@ import {
   stateReturnCaps,
   stateSkillLevels,
   stateZone2Minutes,
+  transitionAt,
   type WeekSchedule,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
@@ -88,6 +93,17 @@ export interface TodayResult {
   painQuestions: PainQuestion[];
   /** Today's fatigue reading and any deload it proposed (document 13 §3, §4). */
   fatigue: FatigueView | null;
+  /** Every gate with whether it stands open and what is still missing (document 08 §4). */
+  gates: { id: string; open: boolean; reason: string }[];
+  /** The last phase decision, when the plan has reached a boundary (document 08 §3). */
+  phase: {
+    lastTransition: string | null;
+    /** The transition being attempted right now, when the plan is at a boundary. */
+    attempting: string | null;
+    /** Weeks this boundary has already failed in; the third asks for a reassessment. */
+    extensions: number;
+    reason: string;
+  } | null;
 }
 
 export interface FatigueView {
@@ -200,8 +216,21 @@ export function workoutService(
     state: AssignmentState,
     today: string,
     strengthSessions: ReadonlySet<string>,
-  ): Promise<{ assessment: FatigueAssessment; checkInScores: number[] }> {
-    const rows = await repo.fatigueRows(athleteId, addDays(today, -28));
+    context: {
+      weekIndex: number;
+      phaseStartFlags: readonly string[];
+      currentFlags: readonly string[];
+      clinical: Readonly<Record<string, number | string | boolean>>;
+      clearances: readonly string[];
+      zone2Window: { floor: number; ceiling: number } | undefined;
+    },
+  ): Promise<{
+    assessment: FatigueAssessment;
+    metrics: MetricInput;
+    checkInScores: number[];
+  }> {
+    const { weekIndex, phaseStartFlags, currentFlags, clinical, clearances, zone2Window } = context;
+    const rows = await repo.fatigueRows(athleteId, addDays(today, -28), today);
 
     // One entry per (day, exercise): the signals compare sessions, not sets.
     const bySession = new Map<string, LiftSession>();
@@ -285,8 +314,60 @@ export function workoutService(
         ? { daysOnLevel2: daysBetween(state.deload.startedOn, today) }
         : {}),
     });
+    // Everything the gates of document 08 §4 read, from the rows already in hand.
+    const holds = rows.sets
+      .filter((row) => row.exerciseId === 'dead_hang' && row.actualSeconds !== null)
+      .map((row) => ({
+        exerciseId: row.exerciseId,
+        date: row.date,
+        seconds: row.actualSeconds as number,
+      }));
+    const metrics: MetricInput = {
+      today,
+      weekIndex,
+      strengthSessions: rows.sessions
+        .filter((session) => strengthSessions.has(session.sessionId))
+        .map((session) => ({ date: session.date, status: session.status })),
+      checkIns,
+      flagsAtPhaseStart: phaseStartFlags,
+      flagsNow: currentFlags,
+      painFlags: Object.values(state.pain ?? {}).map((f) => ({
+        joint: f.joint,
+        status: f.status,
+        exerciseIds: f.exerciseIds,
+      })),
+      redFlags: Object.values(state.redFlags ?? {}).map((f) => ({
+        joint: f.joint,
+        setAt: f.setAt,
+        status: f.status,
+      })),
+      // Minutes that were actually inside the window, not every minute of cardio: the incline
+      // walk and the interval session itself would otherwise inflate the aerobic base that lets
+      // intervals in, which is the one number that gate rests on.
+      zone2: cardioRows.map((row) => ({
+        date: row.performedOn,
+        minutes: zoneMinutes(row, zone2Window),
+      })),
+      // A drift test is a steady session inside the window. One that spent a fifth of its time
+      // outside it is a workout with two heart rates written down, and the interval session is
+      // the worst offender: it would post a huge drift and close the gate it just went through.
+      driftTests: cardioRows
+        .filter(
+          (row) => row.driftPct !== null && zoneMinutes(row, zone2Window) >= row.minutes * 0.8,
+        )
+        .map((row) => ({
+          date: row.performedOn,
+          pct: row.driftPct as number,
+          minutes: row.minutes,
+        })),
+      holds,
+      clinical,
+      clearances,
+    };
+
     return {
       assessment,
+      metrics,
       checkInScores: checkIns
         .slice()
         .sort((a, b) => (a.date < b.date ? -1 : 1))
@@ -325,6 +406,8 @@ export function workoutService(
           aerobic: null,
           painQuestions: [],
           fatigue: null,
+          gates: readState(assignment.state).gateStatus ?? [],
+          phase: phaseView(readState(assignment.state), weekIndex),
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -372,6 +455,8 @@ export function workoutService(
           aerobic: null,
           painQuestions: painQuestions(readState(assignment.state).pain, date),
           fatigue: null,
+          gates: readState(assignment.state).gateStatus ?? [],
+          phase: phaseView(readState(assignment.state), weekIndex),
         };
       }
       let stored = readState(assignment.state);
@@ -389,16 +474,51 @@ export function workoutService(
           await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
         }
       }
-      // Document 13 §2: the signals read 7–14 day windows, so week one has nothing to read, and
-      // the reading itself moves only when a session or a check-in lands. Once a day is enough.
-      // Looking back at an earlier day is read-only: replaying an old week must not open a
-      // deload proposal today. The plan's own day may run ahead of the wall clock, so only the
-      // past is excluded, not the future.
+      // Judged and written only for the athlete's actual day. `?date=` is a window into another
+      // day of the plan: replaying an old week must not open a deload proposal, and asking for a
+      // date nine weeks ahead must not open a gate that is nine weeks away. The pass also re-runs
+      // when the profile has moved since, so a clearance written at noon counts at noon.
       const realToday = todayIn(athlete.timezone);
-      if (weekIndex > 1 && date >= realToday && stored.fatigue?.on !== date) {
-        const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength));
-        stored = withFatigue(stored, read.assessment, date);
-        stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
+      const profileAt = athlete.updatedAt.toISOString();
+      const stale = stored.checkedOn !== date || stored.checkedProfileAt !== profileAt;
+      if (date === realToday && stale) {
+        const parameterValues = assignment.parameterValues as ParameterValues;
+        const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength), {
+          weekIndex,
+          // The snapshot taken when the current phase began, so a restriction added in week 3
+          // stops being "new" once the next phase starts. Before the first boundary, what the
+          // assessment derived is the starting point.
+          phaseStartFlags: stored.phase?.flagsAtStart ?? [
+            ...parameterValues.flags.mobility,
+            ...parameterValues.flags.restrictions,
+          ],
+          currentFlags: [...parameterValues.flags.mobility, ...athlete.profile.restrictions],
+          clinical: athlete.profile.clinicalMeasures,
+          clearances: athlete.profile.clinicianClearance,
+          zone2Window: parameterValues.zone2
+            ? { floor: parameterValues.zone2.hrFloor, ceiling: parameterValues.zone2.hrCeiling }
+            : undefined,
+        });
+        // Document 08 §3: at the end of a phase the four conditions decide whether the plan
+        // moves on. The decision is recorded here; repeating the week itself is the next step.
+        stored = checkPhase(stored, read.metrics, weekIndex, date);
+        // Document 08 §4: gates are decided from history, never from the calendar alone.
+        const gates = evaluateGates(template.gates as GateSpec[], {
+          ...read.metrics,
+          ...(stored.phase?.lastTransition !== undefined
+            ? { lastPhaseTransition: stored.phase.lastTransition }
+            : {}),
+        });
+        stored = {
+          ...stored,
+          openGates: gates.filter((g) => g.open).map((g) => g.id),
+          gateStatus: gates.map((g) => ({ id: g.id, open: g.open, reason: g.reason })),
+        };
+        if (weekIndex > 1) {
+          stored = withFatigue(stored, read.assessment, date);
+          stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
+        }
+        stored = { ...stored, checkedOn: date, checkedProfileAt: profileAt };
         await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
       }
       const live = liveSafety(athlete, stored, exercises);
@@ -438,6 +558,8 @@ export function workoutService(
           aerobic: aerobicView(stored, weekIndex),
           painQuestions: painQuestions(stored.pain, date),
           fatigue: fatigueView(stored),
+          gates: stored.gateStatus ?? [],
+          phase: phaseView(stored, weekIndex),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -453,6 +575,8 @@ export function workoutService(
         aerobic: aerobicView(stored, weekIndex),
         painQuestions: painQuestions(stored.pain, date),
         fatigue: fatigueView(stored),
+        gates: stored.gateStatus ?? [],
+        phase: phaseView(stored, weekIndex),
       };
     },
 
@@ -474,7 +598,7 @@ export function workoutService(
           if (state.fatigue) {
             await assignments.saveState(
               assignment.id,
-              { ...state, fatigue: undefined },
+              { ...state, fatigue: undefined, checkedOn: undefined },
               ASSIGNMENT_STATE_VERSION,
             );
           }
@@ -566,7 +690,14 @@ export function workoutService(
       // writing the session's decisions into the same row.
       const changed = flag !== undefined || state !== before;
       if (flag) state = { ...state, pain: { ...state.pain, [body.joint]: flag } };
-      if (changed) await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      if (changed) {
+        // A gate decided this morning must not survive pain reported this afternoon.
+        await assignments.saveState(
+          assignment.id,
+          { ...state, checkedOn: undefined },
+          ASSIGNMENT_STATE_VERSION,
+        );
+      }
       // Document 09 §9.6: the knee opens the five questions on **every** report, whatever the
       // class. Giving way, locking and swelling travel with mild discomfort just as readily as
       // with sharp pain, and screening them is the whole point of the list.
@@ -717,7 +848,8 @@ export function workoutService(
         };
       await assignments.saveState(
         assignment.id,
-        { ...state, redFlags: { ...state.redFlags, [joint]: flag } },
+        // The day's gates were decided before this answer; they have to be decided again.
+        { ...state, redFlags: { ...state.redFlags, [joint]: flag }, checkedOn: undefined },
         ASSIGNMENT_STATE_VERSION,
       );
       return {
@@ -863,7 +995,7 @@ export function workoutService(
       // The session that just ended moved the signals, so today's reading is stale (document 13 §2).
       await assignments.saveState(
         assignment.id,
-        { ...state, fatigue: undefined },
+        { ...state, fatigue: undefined, checkedOn: undefined },
         ASSIGNMENT_STATE_VERSION,
       );
       const finished = await repo.finish(workoutId, at, note);
@@ -1131,6 +1263,60 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
 }
 
 /**
+ * The four conditions at a phase boundary (document 08 §3), run once per boundary. A phase that
+ * passes records the transition, which gates may name as a criterion; one that does not records
+ * why and counts the extension, and the third failure asks for a reassessment.
+ */
+function checkPhase(
+  state: AssignmentState,
+  metrics: MetricInput,
+  weekIndex: number,
+  today: string,
+): AssignmentState {
+  const transition = transitionAt(weekIndex);
+  if (transition === undefined) return state;
+  if (state.phase?.lastTransition === transition) return state;
+  const checks = state.phase?.checks ?? {};
+  const attempt = checks[transition];
+  // Once a day, not once per request: re-running on every call counted a new extension each time
+  // and reached "reassess" within minutes. Once a **day** still gives the athlete the rest of the
+  // week to close the phase, instead of one shot on whichever morning they first opened the plan.
+  if (attempt?.checkedOn === today) return state;
+
+  const failedWeeks = attempt?.failedWeeks ?? [];
+  const result = checkPhaseTransition(metrics, failedWeeks.length);
+  if (result.ok) {
+    return {
+      ...state,
+      phase: {
+        lastTransition: transition,
+        checks: { ...checks, [transition]: { checkedOn: today, failedWeeks } },
+        // The new phase starts from today's flags; anything added after this is new.
+        flagsAtStart: [...metrics.flagsNow],
+        reason: result.reason,
+      },
+    };
+  }
+  return {
+    ...state,
+    phase: {
+      ...(state.phase?.lastTransition !== undefined
+        ? { lastTransition: state.phase.lastTransition }
+        : {}),
+      ...(state.phase?.flagsAtStart ? { flagsAtStart: state.phase.flagsAtStart } : {}),
+      checks: {
+        ...checks,
+        [transition]: {
+          checkedOn: today,
+          failedWeeks: failedWeeks.includes(weekIndex) ? failedWeeks : [...failedWeeks, weekIndex],
+        },
+      },
+      reason: result.reason,
+    },
+  };
+}
+
+/**
  * A deload has to end on its own (document 13 §4, §5). Seven days and three check-ins at 18 or
  * above close it, and every exercise comes back at 95% of the weight it had before — never above
  * what the plan already had pending, so a week of rest cannot turn into a jump. Ten days without
@@ -1214,6 +1400,19 @@ function withFatigue(
   };
 }
 
+function phaseView(state: AssignmentState, weekIndex: number): TodayResult['phase'] {
+  const phase = state.phase;
+  if (!phase?.reason) return null;
+  const attempting = transitionAt(weekIndex) ?? null;
+  const failed = attempting ? (phase.checks?.[attempting]?.failedWeeks.length ?? 0) : 0;
+  return {
+    lastTransition: phase.lastTransition ?? null,
+    attempting,
+    extensions: failed,
+    reason: phase.reason,
+  };
+}
+
 function fatigueView(state: AssignmentState): FatigueView | null {
   if (!state.fatigue) return null;
   return {
@@ -1231,6 +1430,20 @@ function aerobicView(state: AssignmentState, week: number): AerobicWeekView | nu
   const last = state.aerobic.history?.at(-1);
   if (!last) return null;
   return { minutes: state.aerobic.minutes, action: last.action, reason: last.reason };
+}
+
+/**
+ * Minutes of a cardio session that were inside the Zone 2 window. A wearable that reports them is
+ * believed; otherwise the session counts whole or not at all by its average heart rate, which is
+ * the most a single number supports. Without a window nothing can be judged, so nothing counts.
+ */
+function zoneMinutes(
+  row: { minutes: number; avgHr: number | null; minutesInZone: number | null },
+  window: { floor: number; ceiling: number } | undefined,
+): number {
+  if (row.minutesInZone !== null) return Math.min(row.minutesInZone, row.minutes);
+  if (window === undefined || row.avgHr === null) return 0;
+  return row.avgHr >= window.floor && row.avgHr <= window.ceiling ? row.minutes : 0;
 }
 
 /** Zone 2 minutes the plan asks for in a plan week, per session id. */

@@ -166,6 +166,15 @@ export const AthleteProfile = z.object({
   injuries: z.array(z.string()).default([]),
   /** What a physiotherapist or doctor has cleared: strength, running, jumping, cutting, landingPrep. */
   clinicianClearance: z.array(z.string()).default([]),
+  /**
+   * Measurements only a clinician or a dedicated test produces, which the gates of document 08 §4
+   * read: `lsiQuad`, `lsiHamstring`, `kosAdls`, `grs`, `effusion`, `givingWayLast12mo`,
+   * `singleLegSquatControl`, `bilateralLandingPainFree`. A value that is absent stays absent: a
+   * gate then reports "not measured" instead of treating the gap as a failure.
+   */
+  clinicalMeasures: z
+    .record(z.string(), z.union([z.number(), z.boolean(), z.string()]))
+    .default({}),
 });
 export type AthleteProfile = z.infer<typeof AthleteProfile>;
 export type AthleteProfileInput = z.input<typeof AthleteProfile>;
@@ -182,6 +191,7 @@ export const AthleteProfilePatch = z
     restrictions: z.array(z.string()),
     injuries: z.array(z.string()),
     clinicianClearance: z.array(z.string()),
+    clinicalMeasures: z.record(z.string(), z.union([z.number(), z.boolean(), z.string()])),
   })
   .partial()
   .strict();

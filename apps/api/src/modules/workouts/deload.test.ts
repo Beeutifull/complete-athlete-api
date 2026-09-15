@@ -20,6 +20,15 @@ let app: FastifyInstance;
 let auth: { authorization: string };
 let athleteId = '';
 
+/**
+ * Plan se postavlja tako da je **stvarni današnji dan** nedelja 4. Ranija verzija je putovala u
+ * budućnost preko `?date=`, pa nije primećivala da se procena upisuje samo za stvarni dan.
+ */
+const TODAY = new Date().toISOString().slice(0, 10);
+const shift = (days: number) =>
+  new Date(Date.parse(`${TODAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const START = shift(-21);
+
 const get = (url: string) => app.inject({ method: 'GET', url, headers: auth });
 const post = (url: string, payload: unknown = {}) =>
   app.inject({ method: 'POST', url, headers: auth, payload });
@@ -79,7 +88,7 @@ beforeAll(async () => {
   await post(`/athletes/${athleteId}/assessments`, referenceAssessment);
   await post(`/athletes/${athleteId}/assignments`, {
     templateId: 'hybrid_return_foundation_v1',
-    startDate: '2026-09-14',
+    startDate: START,
   });
 }, 120_000);
 
@@ -90,26 +99,27 @@ afterAll(async () => {
 });
 
 describe('signali umora se skupljaju iz stvarnih sesija (dokument 13 §2)', () => {
-  it('prva nedelja nema šta da čita, pa ni procene nema', async () => {
-    const today = await get(`/athletes/${athleteId}/workouts/today?date=2026-09-14`);
-    expect(today.json().fatigue).toBeNull();
+  it('pogled u prvu nedelju ne nosi procenu', async () => {
+    const first = await get(`/athletes/${athleteId}/workouts/today?date=${START}`);
+    expect(first.json().fatigue).toBeNull();
   });
 
   it('slabi check-ini, propuštene sesije i dve pale glavne vežbe dižu predlog lake nedelje', async () => {
     // tri sesije snage koje su samo isplanirane i nikad započete → izostanci (dokument 13 §2, K1/K2)
-    for (const date of ['2026-09-24', '2026-09-25', '2026-09-26']) {
+    for (const date of [shift(-13), shift(-12), shift(-11)]) {
       const day = await get(`/athletes/${athleteId}/workouts/today?date=${date}`);
       expect(day.json().workout).not.toBeNull();
     }
 
     // sesija A u kojoj i čučanj i bench promaše ponavljanja, pa dva slaba check-ina posle nje
-    for (const date of ['2026-09-28', '2026-09-29', '2026-09-30']) {
+    const sessionDay = shift(-6);
+    for (const date of [sessionDay, shift(-5), shift(-4)]) {
       const day = await get(`/athletes/${athleteId}/workouts/today?date=${date}`);
       const workoutId = day.json().workout.id as string;
       const started = await post(`/workouts/${workoutId}/start`, {
-        checkIn: date === '2026-09-28' ? meh : tired,
+        checkIn: date === sessionDay ? meh : tired,
       });
-      if (date !== '2026-09-28') continue;
+      if (date !== sessionDay) continue;
 
       const sets = started.json().sets as SetRow[];
       for (const set of sets.filter((s) => s.sectionType === 'MAIN_STRENGTH')) {
@@ -128,7 +138,7 @@ describe('signali umora se skupljaju iz stvarnih sesija (dokument 13 §2)', () =
       expect(decreased).toContain('bench_press');
     }
 
-    const today = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-01`);
+    const today = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     const fatigue = today.json().fatigue as {
       score: number;
       level: number;
@@ -148,7 +158,7 @@ describe('signali umora se skupljaju iz stvarnih sesija (dokument 13 §2)', () =
 
 describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', () => {
   it('dok predlog stoji neprihvaćen, sesija je nepromenjena', async () => {
-    const today = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-01`);
+    const today = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     expect(today.json().session.phase).not.toBe('DELOAD');
   });
 
@@ -163,14 +173,14 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
 
   it('prihvatanje spušta težinu za 10%, serije na dve trećine i RPE na 7', async () => {
     // dan pre nego što laka nedelja krene: pun pulsni opseg iz procene
-    const beforeDay = await get(`/athletes/${athleteId}/workouts/today?date=2026-09-14`);
+    const beforeDay = await get(`/athletes/${athleteId}/workouts/today?date=${START}`);
     const bikeBefore = slotsOf(beforeDay.json()).find((s) => s.hr !== undefined)?.hr;
     expect(bikeBefore).toBeDefined();
 
     const answer = await post(`/athletes/${athleteId}/deload`, { action: 'ACCEPT' });
     expect(answer.json().deload).toMatchObject({ status: 'ACTIVE' });
 
-    const after = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-05`);
+    const after = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     expect(after.json().session.phase).toBe('DELOAD');
     const slots = slotsOf(after.json());
     const squat = slots.find((s) => s.exerciseId === 'back_squat');
@@ -188,7 +198,7 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
   it('zatvaranje lake nedelje vraća fazu iz plana', async () => {
     const answer = await post(`/athletes/${athleteId}/deload`, { action: 'END' });
     expect(answer.json().deload).toBeNull();
-    const after = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-06`);
+    const after = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     expect(after.json().session.phase).not.toBe('DELOAD');
   });
 });

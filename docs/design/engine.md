@@ -346,3 +346,66 @@ faza iz dokumenta 08 idu u zaseban tiket.
 - Na pravoj bazi: slabi check-ini, tri propuštene sesije snage i dve glavne vežbe koje su pale u
   istoj sesiji dižu predlog; odlaganje ga pomera; prihvatanje spušta serije sa 3 na 2, RPE na 7 i
   Zone 2 na 110–118 bpm; zatvaranje vraća fazu iz plana.
+
+---
+
+# Engine faza 4, drugi deo (COM-54): registar metrika, gate-ovi i prelazi faza
+
+Status: implementirano 2026-09-15. Ovim su svi dokumenti pokriveni odlukama; ostaje primena
+`unlocks` i `ifClosed` efekata na strukturu sesije.
+
+## 26. Modul
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `gates.ts` | `readMetric`, `evaluateCriterion`, `evaluateGates`, `checkPhaseTransition`, `transitionAt` | 08 §3, §4; 15 §9.4 |
+
+## 27. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | **Neizmereno je treće stanje, ne „ne"** | Simetrija kvadricepsa koju niko nije merio nije simetrija nula. `readMetric` vraća `null`, gate ostaje zatvoren, a poruka kaže **šta nedostaje** umesto da atleta izgleda kao da je pao na testu. Za gate koji traži nalaz fizioterapeuta to je razlika između „idi na pregled" i „nisi dovoljno dobar". |
+| 2 | `zone2MinutesLast2Weeks` uzima **slabiju** od dve nedelje | Prosek bi pustio da jedna velika nedelja provuče praznu kroz gate za intervale. Dokument 08 §4 traži „≥ 150 min u poslednje 2 nedelje", a intenzitet ulazi na osnovu baze koja stvarno postoji. |
+| 3 | `deadHangSeconds` sa `sessions: 2` gleda **drugu najbolju** sesiju | „30 sekundi u dve sesije" znači da dve moraju da pređu prag, ne da je zbir dovoljan. |
+| 4 | `hrDriftPct` poštuje `minMinutes` | Test od 20 minuta iz nedelje 7 ne zadovoljava uslov „45+ min" (dokument 08 §4.2). Kad dužeg testa nema, metrika je neizmerena, ne prolazna. |
+| 5 | Najranija nedelja je **pod**, nikad okidač | Gate pre svoje nedelje je zatvoren ma šta istorija govorila; ispunjeni uslovi ga ne otvaraju ranije. Kalendar sme da koči, ne sme da pušta (dokument 01 §4.1). |
+| 6 | Kliničke mere dobijaju mesto u profilu (`clinicalMeasures`) | Bez toga gate za skok ne bi mogao da se otvori ni u teoriji, pa bi izgledao implementirano a ne bi radio. Izmena spaja, ne zamenjuje: kliničar koji upiše jedan broj ne sme da obriše ostale. |
+| 7 | Produžeci se broje **po granici** | Faza koja je zapela na 2→3 kreće od nule na 4→5. Inače bi treći neuspeh u celom planu, ma gde bio, tražio ponovnu procenu. |
+| 8 | Provera granice ide **jednom po nedelji**, ma koliko puta atleta otvorio plan | Prva verzija je ponavljala proveru na svaki zahtev i stizala do „ponovne procene" za nekoliko minuta. Test je to uhvatio. |
+| 9 | Flagovi „na početku faze" uključuju i ograničenja iz procene | Bez toga bi ACL zabeležen pri upisu svake nedelje izgledao kao povreda koja se upravo pojavila i trajno blokirao prelazak faze. |
+
+## 28. Testovi
+
+- Svaka metrika iz registra pojedinačno, uključujući granicu između „nula" i „neizmereno".
+- Gate za VO2 intervale: otvara se tačno kad sva tri uslova stoje, pada na svaki od njih pojedinačno,
+  i ostaje zatvoren pre svoje nedelje i kad je sve ispunjeno.
+- Gate za skok: šest uslova, pet merljivih u sali i jedan koji nije; sa svim merenjima ostaje
+  zatvoren dok saglasnost nije upisana.
+- Prelazak faze: sva četiri uslova, jedan slab dan dozvoljen a dva nisu, crvena zastavica koja
+  blokira i četrnaest dana posle dizanja, i treći neuspeh koji traži ponovnu procenu.
+- Na pravoj bazi: gate-ovi stižu uz plan dana sa razlogom, izmena kliničkih mera ne briše ranije
+  upisane, i ista granica se proverava jednom ma koliko puta se plan otvori.
+
+## 29. Nalazi iz recenzije, popravljeni pre merge-a
+
+Nezavisna recenzija je pre merge-a našla sedam načina da se gate otvori pre vremena. Svi su
+zatvoreni; najvažniji su ovde, jer objašnjavaju zašto kod izgleda strože nego što dokument traži.
+
+| Nalaz | Zašto je bio opasan | Kako je rešeno |
+| -- | -- | -- |
+| **Dva cooldown visa otvarala su kalisteniku** | `deadHangSeconds` je brojao **setove**, a warmup i cooldown takođe postaju redovi u `exercise_sets`. Plan ima vis u cooldownu sa izričitom napomenom da se ne broji kao skill rad. Dva takva, ili jedna sesija sa dve serije, zadovoljavala su „30 s u dve sesije". | Broji se najbolji vis **po sesiji**, samo iz SKILL sekcije i samo iz završenih serija. |
+| **Aerobna baza je brojala i ono što nije Zone 2** | U `zone2MinutesLast2Weeks` su ulazili svi kardio minuti, uključujući hodanje na nagibu i samu intervalnu sesiju. Baza koja pušta VO2max intervale bila je naduvana upravo onim što nije baza. | Broje se minuti koji su zaista bili u pulsnom prozoru; `minutesInZone` sa sata ima prednost. |
+| **Kriterijum bez vrednosti uvek je prolazio** | `value` je opciono u šemi, pa je tipfeler u planu davao kriterijum koji se poredi ni sa čim i vraća „da". | Kriterijum bez vrednosti je **neispravan**, ne ispunjen. |
+| **Tekst je mogao da glumi logičku vrednost** | Poređenje je išlo preko `String()`, pa je `"true"` upisano u tekstualno polje zadovoljavalo `== true`. Test doskoka koji niko nije radio prolazio bi kao položen. | Tipovi moraju da se poklope; poredbeni operator nad tekstom je neispravan kriterijum. |
+| **Saglasnost se mogla upisati kao merenje** | Merenja i saglasnosti delili su isti imenski prostor, pa je `clinicalMeasures: { jumping: true }` zadovoljavalo uslov koji traži nalaz stručnjaka. | Dve odvojene liste; saglasnost se čita samo iz `clinicianClearance`. |
+| **Gate nije znao za bol** | Kriterijumi su statične vrednosti iz profila. Merenje iz marta otvaralo je gate u novembru, i držalo ga otvorenim dok koleno boli. | Nijedan gate ne stoji otvoren dok stoji aktivan bol ili crvena zastavica, ma šta kriterijumi govorili. |
+| **Budući datum iz upita otvarao je gate** | `?date=` je pomerao `weekIndex`, pa je atleta u nedelji 2 mogao da traži nedelju 9 i time otvori gate, uz upis u stanje. | Sudi se i upisuje samo za stvarni današnji dan; drugi datumi su pogled. |
+| **Odluka je stajala do sutra** | Gate odlučen ujutru preživljavao je bol prijavljen popodne. | Prijava bola, crvena zastavica, check-in, završena sesija i izmena profila ruše dnevni prolaz. |
+| **Prelazak faze imao je jednu priliku** | Provera se radila prvog dana granične nedelje i, ako padne, više se nikad nije ponovila; gate koji traži taj prelazak bio je trajno zatvoren. | Sudi se jednom **dnevno** po granici, pa nedelja može da se zatvori i kasnije; brojač se vodi po granici. |
+| **Restrikcija iz profila bila je večno „nova"** | Poredila se sa snimkom iz procene koji je nikad ne sadrži, pa je svaki sledeći prelazak faze padao. | Snimak flagova se pomera na početku svake nove faze. |
+
+## 30. Šta ostaje
+
+`unlocks.add`, `unlocks.replace` i `ifClosed.add` iz šablona još se ne primenjuju na strukturu
+sesije; gate za sada deluje kroz postojeći uslov `gateOpen` u override-ima. Isto i produžetak faze:
+odluka se donosi i beleži, ali kalendar se još ne ponavlja.

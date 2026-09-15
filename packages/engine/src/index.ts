@@ -22,6 +22,7 @@ export * from './decision.js';
 export * from './deload.js';
 export * from './derive.js';
 export * from './fatigue.js';
+export * from './gates.js';
 export * from './loads.js';
 export * from './pain.js';
 export * from './readiness.js';

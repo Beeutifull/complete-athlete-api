@@ -58,7 +58,7 @@ export interface WorkoutRepo {
   /** Zone 2 sessions logged in a date range, for the weekly aerobic decision (document 06 §7). */
   cardioBetween(athleteId: string, from: string, to: string): Promise<CardioRow[]>;
   /** Everything the fatigue signals read, over one window (document 13 §2). */
-  fatigueRows(athleteId: string, from: string): Promise<FatigueRows>;
+  fatigueRows(athleteId: string, from: string, to: string): Promise<FatigueRows>;
   insertPain(row: {
     athleteId: string;
     workoutId: string;
@@ -226,7 +226,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
       if (!inserted) throw new Error('insert cardio_logs returned nothing');
       return inserted;
     },
-    async fatigueRows(athleteId, from) {
+    async fatigueRows(athleteId, from, to) {
       const [sets, sessions, pain] = await Promise.all([
         db
           .select({
@@ -238,6 +238,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
             exerciseId: exerciseSets.exerciseId,
             actualKg: exerciseSets.actualKg,
             actualReps: exerciseSets.actualReps,
+            actualSeconds: exerciseSets.actualSeconds,
             rpe: exerciseSets.rpe,
             completed: exerciseSets.completed,
           })
@@ -259,7 +260,15 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
             checkIn: workouts.checkIn,
           })
           .from(workouts)
-          .where(and(eq(workouts.athleteId, athleteId), gte(workouts.plannedOn, from)))
+          // Bounded on both sides: a workout materialised for a future date is not a session
+          // the athlete failed to do.
+          .where(
+            and(
+              eq(workouts.athleteId, athleteId),
+              gte(workouts.plannedOn, from),
+              lte(workouts.plannedOn, to),
+            ),
+          )
           .orderBy(workouts.plannedOn),
         db
           .select({ date: workouts.plannedOn, class: painReports.class })
@@ -428,6 +437,7 @@ export interface FatigueRows {
     exerciseId: string;
     actualKg: number | null;
     actualReps: number | null;
+    actualSeconds: number | null;
     rpe: number | null;
     completed: boolean;
   }[];
