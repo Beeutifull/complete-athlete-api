@@ -20,6 +20,9 @@ import { drizzleAuthRepo } from './modules/auth/repo.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { authService } from './modules/auth/service.js';
 import { type TokenConfig, tokenService } from './modules/auth/tokens.js';
+import { drizzleBodyRepo } from './modules/body/repo.js';
+import { bodyRoutes } from './modules/body/routes.js';
+import { bodyService } from './modules/body/service.js';
 import {
   drizzleExerciseRepo,
   type ExerciseRepo,
@@ -28,6 +31,9 @@ import {
 import { exerciseRoutes } from './modules/exercises/routes.js';
 import { exerciseService } from './modules/exercises/service.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { drizzleProgramRepo } from './modules/programs/repo.js';
+import { programRoutes } from './modules/programs/routes.js';
+import { programService } from './modules/programs/service.js';
 import { drizzleWorkoutRepo } from './modules/workouts/repo.js';
 import { workoutRoutes } from './modules/workouts/routes.js';
 import { workoutService } from './modules/workouts/service.js';
@@ -142,6 +148,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         instance,
         workoutService(drizzleWorkoutRepo(db), assignmentRepo, content, athletes),
       );
+      await bodyRoutes(instance, bodyService(drizzleBodyRepo(db), athletes));
+      await programRoutes(instance, programService(drizzleProgramRepo(db)));
     }
   });
 

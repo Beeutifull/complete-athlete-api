@@ -123,3 +123,30 @@ POST  /athletes/:id/assignments/active/reparameterize      bez `confirm` samo pr
 Pun pain flow iz dokumenta 09 §3 (lestvica u sesiji: skrati opseg → −20% → zameni → prekini) i
 automatski izbor supstituta. Aplikacija sada označava vežbu i nudi alternative iz plana, a engine je
 ne progresira. Ostatak je engine faza 2.
+
+---
+
+## §10. Telesna kompozicija i pregled planova (COM-51)
+
+Status: implementirano 2026-09-15. Dve rupe u površini: unosa telesnih merenja nije bilo iako
+tabela postoji, a mobilna aplikacija nije imala odakle da pročita listu planova.
+
+### Rute
+
+```
+POST /athletes/:id/body-logs            masa i struk za jedan dan; drugi unos istog dana gazi prvi
+GET  /athletes/:id/body-logs?from=&to=  unosi u opsegu + sedmodnevni prosek i trendovi
+GET  /programs                          zaglavlja objavljenih šablona, bez sesija
+GET  /programs/:id?version=&full=       jedan šablon; sesije tek uz full=true
+```
+
+### Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | Izvedene vrednosti se **računaju pri čitanju**, ne skladište | Dokument 14 §10 to izričito traži. Prosek i trend su funkcije sirovih unosa; da ih čuvamo, promena definicije bi značila migraciju podataka umesto izmene koda. |
+| 2 | Prosek uvek čita **ceo prozor**, bez obzira na traženi opseg | `?from=` seče listu unosa, ali sedmodnevni prosek sastavljen od onoga što je pozivalac slučajno tražio nije prosek. Upit zato uvek povuče 35 dana, a filtrira tek odgovor. |
+| 3 | Prosek se sabira u **desetinkama** | 99,15 u binarnom zapisu pada tik ispod polovine i zaokruži se naniže, pa bi prosek telesne mase varirao od redosleda sabiranja. Protokol ionako beleži na 0,1. |
+| 4 | Lista planova nosi samo zaglavlje | Telo šablona je desetine kilobajta sesija. Birač plana prikazuje ime, trajanje, blokove i opremu; ostalo stiže na zahtev. |
+| 5 | Ništa ne komentariše pojedinačan dan | Dokument 14 §9: bez skora, bez boje, bez reči „mast", bez prevođenja centimetara u kilograme. Tekst opisuje dva trenda jedan pored drugog i staje. |
+| 6 | Ispod četiri merenja u prozoru nema ničega | Glavni broj je `null`, a ne približna vrednost. Prosek od dva jutra bi se čitao kao da nešto znači. |
