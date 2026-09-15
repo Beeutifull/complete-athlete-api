@@ -160,7 +160,7 @@ export function startPainReturn(
 /** True while a level-2 or level-3 deload the athlete accepted is running (document 13 §4). */
 export function deloadActive(state: AssignmentState, today: string): boolean {
   const deload = state.deload;
-  if (!deload || deload.status !== 'ACTIVE' || !deload.startedOn) return false;
+  if (deload?.status !== 'ACTIVE' || !deload.startedOn) return false;
   return today >= deload.startedOn;
 }
 

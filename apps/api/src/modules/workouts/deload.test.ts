@@ -152,7 +152,10 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
   it('odlaganje pomera predlog za tri dana', async () => {
     const answer = await post(`/athletes/${athleteId}/deload`, { action: 'DEFER' });
     expect(answer.statusCode).toBe(200);
-    expect(answer.json().deload).toMatchObject({ status: 'PROPOSED', deferredTo: expect.any(String) });
+    expect(answer.json().deload).toMatchObject({
+      status: 'PROPOSED',
+      deferredTo: expect.any(String),
+    });
   });
 
   it('prihvatanje spušta težinu za 10%, serije na dve trećine i RPE na 7', async () => {

@@ -200,7 +200,6 @@ export function workoutService(
     strengthSessions: ReadonlySet<string>,
   ): Promise<FatigueAssessment> {
     const rows = await repo.fatigueRows(athleteId, addDays(today, -28));
-    const exercises = await content.exercises();
 
     // One entry per (day, exercise): the signals compare sessions, not sets.
     const bySession = new Map<string, LiftSession>();
@@ -248,7 +247,9 @@ export function workoutService(
       });
     // Document 13 §2 counts missed **strength** sessions; a skipped Zone 2 day is not fatigue.
     const missedStrength = rows.sessions
-      .filter((session) => session.status === 'ABANDONED' && strengthSessions.has(session.sessionId))
+      .filter(
+        (session) => session.status === 'ABANDONED' && strengthSessions.has(session.sessionId),
+      )
       .map((session) => session.date);
     const painDays = [
       ...new Set([

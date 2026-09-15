@@ -1,7 +1,7 @@
 import { calibrationStep } from './calibration.js';
 import type { Decision } from './decision.js';
 import { DELOAD_SET_FACTOR, deloadDecision } from './deload.js';
-import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
+import { incrementFor, type RoundingOptions, type Step } from './rounding.js';
 import { ruleA } from './rules/rule-a.js';
 import { ruleB } from './rules/rule-b.js';
 import { ruleC } from './rules/rule-c.js';
