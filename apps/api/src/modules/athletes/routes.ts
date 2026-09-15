@@ -1,4 +1,4 @@
-import { AthleteProfile } from '@complete-athlete/domain';
+import { AthleteProfile, AthleteProfilePatch } from '@complete-athlete/domain';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -40,6 +40,19 @@ export const toAthleteResponse = (a: AthleteRow) => ({
   createdAt: a.createdAt.toISOString(),
 });
 
+const PatchAthleteBody = z
+  .object({
+    displayName: z.string().min(1).max(80),
+    sex: z.enum(['M', 'F', 'other']).nullable(),
+    birthDate: z.iso.date().nullable(),
+    heightCm: z.number().int().min(100).max(250).nullable(),
+    timezone: z.string().min(1),
+    /** Merged into the current profile; restrictions and clearance take effect on the next session. */
+    profile: AthleteProfilePatch,
+  })
+  .partial()
+  .refine((b) => Object.keys(b).length > 0, { message: 'nothing to update' });
+
 export async function athleteRoutes(app: FastifyInstance, service: AthleteService): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
@@ -67,6 +80,34 @@ export async function athleteRoutes(app: FastifyInstance, service: AthleteServic
     },
     async (request, reply) =>
       reply.code(201).send(toAthleteResponse(await service.create(request.user.id, request.body))),
+  );
+
+  typed.patch(
+    '/athletes/:id',
+    {
+      schema: {
+        tags: ['athletes'],
+        summary:
+          'Update the athlete; restrictions and clearance apply to the next resolved session',
+        params: z.object({ id: z.uuid() }),
+        body: PatchAthleteBody,
+        response: {
+          200: AthleteResponse,
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      toAthleteResponse(
+        await service.update(
+          request.user.id,
+          request.params.id,
+          request.body as Parameters<typeof service.update>[2],
+        ),
+      ),
   );
 
   typed.get(

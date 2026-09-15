@@ -201,6 +201,33 @@
                 "aclNote": {
                   "type": "string"
                 },
+                "painFlag": {
+                  "type": "boolean"
+                },
+                "alternatives": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "exerciseId": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                      },
+                      "grade": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "partial",
+                          "fallback"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "exerciseId",
+                      "grade"
+                    ]
+                  }
+                },
                 "why": {
                   "type": "string"
                 }

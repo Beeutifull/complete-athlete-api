@@ -84,6 +84,39 @@ export async function assignmentRoutes(
         ),
   );
 
+  typed.post(
+    '/athletes/:id/assignments/active/reparameterize',
+    {
+      schema: {
+        tags: ['assignments'],
+        summary:
+          'Take the latest assessment’s parameters into the active assignment (needs confirm)',
+        params: Params,
+        body: z.object({ confirm: z.boolean().default(false) }),
+        response: {
+          200: z.object({
+            applied: z.boolean(),
+            assessedOn: z.iso.date(),
+            changes: z.array(
+              z.object({
+                field: z.string(),
+                from: z.string().nullable(),
+                to: z.string().nullable(),
+              }),
+            ),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+          409: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      service.reparameterize(request.user.id, request.params.id, request.body.confirm),
+  );
+
   typed.get(
     '/athletes/:id/assignments/active',
     {

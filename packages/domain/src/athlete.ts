@@ -158,6 +158,25 @@ export const AthleteProfile = z.object({
   restrictions: z.array(z.string()).default([]),
   /** Free-text injuries/diagnoses from the questionnaire (document 05 §3.1). */
   injuries: z.array(z.string()).default([]),
+  /** What a physiotherapist or doctor has cleared: strength, running, jumping, cutting, landingPrep. */
+  clinicianClearance: z.array(z.string()).default([]),
 });
 export type AthleteProfile = z.infer<typeof AthleteProfile>;
 export type AthleteProfileInput = z.input<typeof AthleteProfile>;
+
+/**
+ * Partial profile for PATCH. Written out instead of `AthleteProfile.partial()` because the
+ * defaults on that schema fill missing arrays with `[]`, which would silently wipe fields the
+ * caller did not mention (found by a COM-47 test: a patch adding a restriction erased clearance).
+ */
+export const AthleteProfilePatch = z
+  .object({
+    goals: z.array(z.string()),
+    equipment: z.array(Equipment),
+    restrictions: z.array(z.string()),
+    injuries: z.array(z.string()),
+    clinicianClearance: z.array(z.string()),
+  })
+  .partial()
+  .strict();
+export type AthleteProfilePatch = z.infer<typeof AthleteProfilePatch>;

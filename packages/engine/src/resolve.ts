@@ -12,7 +12,22 @@ import type {
   WeekOverride,
 } from '@complete-athlete/domain';
 import { initialLoad, loadTargets } from './loads.js';
+import { redFlagBlocks } from './pain.js';
 import type { RoundingOptions } from './rounding.js';
+
+/**
+ * Safety facts read fresh on every resolve, never frozen into the assignment (COM-47):
+ * an injury reported today must shape tomorrow's session.
+ */
+export interface LiveSafety {
+  /** From the athlete profile: acl_left, acl_right, … */
+  restrictions?: readonly string[] | undefined;
+  clinicianClearance?: readonly string[] | undefined;
+  /** Exercises carrying a pain flag right now (document 09 §4). */
+  painfulExerciseIds?: readonly string[] | undefined;
+  /** Joints with a standing red flag; a knee one stops lower-body work (document 09 §5). */
+  redFlagJoints?: readonly string[] | undefined;
+}
 
 export interface AthleteState {
   /** Last engine decision per exercise (nextKg); wins over the assessment-derived load. */
@@ -25,6 +40,8 @@ export interface AthleteContext {
   parameterValues: ParameterValues;
   exercises: ReadonlyMap<string, Exercise>;
   state?: AthleteState | undefined;
+  /** Overrides the restrictions frozen in `parameterValues`; progression parameters stay frozen. */
+  live?: LiveSafety | undefined;
   rounding?: RoundingOptions | undefined;
 }
 
@@ -86,17 +103,17 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   const session = block.sessions.find((s) => s.meta.id === input.sessionId);
   if (!session) throw new RangeError(`session '${input.sessionId}' not in block ${input.blockId}`);
   const week = block.weeks.find((w) => w.index === input.weekIndex);
+  const frozen = input.athlete.parameterValues.flags;
+  const live = input.athlete.live;
+  const restrictions = live?.restrictions ?? frozen.restrictions;
+  const clearance = live?.clinicianClearance ?? frozen.clinicianClearance;
   const ctx: Ctx = {
     input,
     week,
-    flags: new Set([
-      ...input.athlete.parameterValues.flags.mobility,
-      ...input.athlete.parameterValues.flags.restrictions,
-      ...input.athlete.parameterValues.flags.clinicianClearance,
-    ]),
-    aclRestricted: input.athlete.parameterValues.flags.restrictions.some((f) =>
-      f.startsWith('acl_'),
-    ),
+    flags: new Set([...frozen.mobility, ...restrictions, ...clearance]),
+    aclRestricted: restrictions.some((f) => f.startsWith('acl_')),
+    painful: new Set(live?.painfulExerciseIds ?? []),
+    kneeRedFlag: (live?.redFlagJoints ?? []).some((j) => j.startsWith('knee')),
   };
 
   const slotRules: SlotRule[] = [];
@@ -153,6 +170,8 @@ interface Ctx {
   week: WeekOverride | undefined;
   flags: ReadonlySet<string>;
   aclRestricted: boolean;
+  painful: ReadonlySet<string>;
+  kneeRedFlag: boolean;
 }
 
 /** `a|b` means any of the flags (document 12 §4.4). */
@@ -162,13 +181,23 @@ export function flagMatches(flag: string, flags: ReadonlySet<string>): boolean {
 
 function resolveShared(shared: SharedSection, ctx: Ctx): ResolvedSlot[] {
   const out: ResolvedSlot[] = [];
-  if (shared.general) out.push(sharedSlotToResolved(shared.general, ctx));
-  for (const slot of shared.slots) out.push(sharedSlotToResolved(slot, ctx));
+  const add = (slot: SharedSlot) => {
+    if (blockedByRedFlag(slot.exerciseId, ctx)) return;
+    out.push(sharedSlotToResolved(slot, ctx));
+  };
+  if (shared.general) add(shared.general);
+  for (const slot of shared.slots) add(slot);
   for (const c of shared.conditional) {
-    if (flagMatches(c.flag, ctx.flags))
-      for (const slot of c.slots) out.push(sharedSlotToResolved(slot, ctx));
+    if (flagMatches(c.flag, ctx.flags)) for (const slot of c.slots) add(slot);
   }
   return out;
+}
+
+/** Document 09 §5: while a knee red flag stands, nothing that loads the knee is programmed. */
+function blockedByRedFlag(exerciseId: string, ctx: Ctx): boolean {
+  if (!ctx.kneeRedFlag) return false;
+  const exercise = ctx.input.athlete.exercises.get(exerciseId);
+  return exercise ? redFlagBlocks(exercise.pattern, exercise.id) : false;
 }
 
 function sharedSlotToResolved(slot: SharedSlot, ctx: Ctx): ResolvedSlot {
@@ -248,6 +277,7 @@ function resolveMergedSlot(
   if (!exercise) throw new RangeError(`exercise '${slot.exerciseId}' missing from the library`);
   // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)
   if (ctx.aclRestricted && exercise.aclClassification === 'GATED') return null;
+  if (blockedByRedFlag(exercise.id, ctx)) return null;
 
   const p = slot.prescription;
   const rule = slot.progression;
@@ -287,6 +317,8 @@ function resolveMergedSlot(
     ...(hr ? { hr } : {}),
     ...(source !== undefined ? { source } : {}),
     ...(aclNote !== undefined ? { aclNote } : {}),
+    ...(ctx.painful.has(exercise.id) ? { painFlag: true } : {}),
+    ...(slot.alternatives.length > 0 ? { alternatives: slot.alternatives } : {}),
     why: p.why,
   };
 }
