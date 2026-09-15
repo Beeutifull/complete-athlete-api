@@ -311,3 +311,38 @@ bola, koju aplikacija namerno ne radi.
 - Pitanje posle 48 h stiže uz plan dana i ne pre roka; „prošao" vraća čučanj ograničen na 90%,
   „isti" ga šalje na zamenu.
 - Revizija posle 7 dana: miran zglob vraća original kroz rampu do 85%, a treća pojava vodi na pregled.
+
+---
+
+# Engine faza 4, prvi deo (COM-49): signali umora i laka nedelja
+
+Status: implementirano 2026-09-15. Dokument 13 je pokriven; registar metrika, gate-ovi i prelazi
+faza iz dokumenta 08 idu u zaseban tiket.
+
+## 23. Moduli
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `fatigue.ts` | `assessFatigue(input)` i po jedna funkcija za svaku grupu signala | 13 §2, §3 |
+| `deload.ts` | `deloadDecision`, `deloadSets`, `deloadZone2Band`, `deloadReturnLoad`, `deloadExit` | 13 §4, §5 |
+
+## 24. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | Aerobni signali se porede sa trendom **pre** dve sesije koje se ocenjuju | Da su i one u proseku, pad bi vukao sopstvenu osnovicu nadole i sam sebe sakrio. Primer iz dokumenta 13 §9 prolazi tek sa ovim čitanjem. |
+| 2 | Odluka se vezuje za **trening**, ne za datum | `state.exercises[id].last.at` je zidni sat, a sesija se vodi po danu za koji je planirana. Posle ponoći se to razilazi, pa se P2 poklapao slučajno. Sada se poredi `workoutId`. |
+| 3 | Propušteni izostanci broje samo **sesije snage** | Preskočen dan bicikla nije umor. Lista sesija snage dolazi iz šablona, ne iz nagađanja po imenu. |
+| 4 | Procena se računa **jednom dnevno** i čuva u stanju | Signali se pomere kad se završi sesija ili stigne check-in, ne na svaki zahtev. Bez toga bi svaki `GET /workouts/today` platio četiri dodatna upita; ovako ih plati prvi tog dana. U prvoj nedelji se ne računa uopšte, jer prozori od 7 do 14 dana nemaju šta da pročitaju. |
+| 5 | Nivo 2 se **predlaže**, ne pokreće sam | Dokument 13 §4 traži potvrdu, uz odlaganje do tri dana. Nedelja lakšeg rada je odluka o životu, ne samo o treningu. |
+| 6 | Deload menja dozu po **tipu pravila**, ne uniformno | Ranije je bilo −10% težine i −30% serija za sve. Sada glavno dizanje pada 10%, pomoćna vežba zadržava težinu i gubi seriju, nošenje gubi tačno jednu seriju, skill radi na RIR 3 i ne testira se, a Zone 2 zadržava minute i sedi na dnu pulsnog prozora. Nivo se ne gubi zbog jedne umorne nedelje. |
+| 7 | Povratak nikad ne prelazi ono što je plan već imao spremno | `min(poslednja × 0,95, pending)`, zaokruženo nadole. Bez gornje granice bi nedelja odmora mogla da postane skok. |
+
+## 25. Testovi
+
+- Svaki signal iz dokumenta 13 §2 pojedinačno, uključujući i grane koje **ne** smeju da upale.
+- Primer referentnog atlete iz §9, tri tačke u vremenu: nivo 0 u nedelji 4, nivo 1 u četvrtak
+  nedelje 5, nivo 2 u subotu kad padne i efikasnost na biciklu.
+- Na pravoj bazi: slabi check-ini, tri propuštene sesije snage i dve glavne vežbe koje su pale u
+  istoj sesiji dižu predlog; odlaganje ga pomera; prihvatanje spušta serije sa 3 na 2, RPE na 7 i
+  Zone 2 na 110–118 bpm; zatvaranje vraća fazu iz plana.

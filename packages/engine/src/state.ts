@@ -39,6 +39,22 @@ export interface ExerciseState {
   painReturn?: { capKg: number; rpeDelta: number; ramp: boolean; sessionsLeft: number } | undefined;
   /** The stored e1RM no longer describes this exercise; a reassessment must recompute it. */
   e1rmStale?: boolean | undefined;
+  /** Weight actually lifted in the last session; the return after a deload measures from it. */
+  lastLiftedKg?: number | undefined;
+}
+
+export interface DeloadState {
+  level: 2 | 3;
+  /** Proposed by the engine, not yet answered by the athlete (document 13 §4). */
+  status: 'PROPOSED' | 'ACTIVE' | 'DONE';
+  proposedOn: string;
+  /** Set when the athlete accepted; the window runs from here. */
+  startedOn?: string | undefined;
+  /** Deferring is allowed up to three days (document 13 §4). */
+  deferredTo?: string | undefined;
+  /** Signals that fired, so the athlete sees why. */
+  signals: string[];
+  reason: string;
 }
 
 export interface AerobicState {
@@ -69,6 +85,15 @@ export interface AssignmentState {
   skills?: Record<string, SkillState> | undefined;
   /** Zone 2 dose the weekly rule allowed, and what it saw (document 06 §7). */
   aerobic?: AerobicState | undefined;
+  /** An open deload: proposed, accepted or running (document 13 §4). */
+  deload?: DeloadState | undefined;
+  /**
+   * The fatigue reading of the day it was taken. The signals move when a session finishes or a
+   * check-in lands, not on every request, so this is computed once a day and read from here.
+   */
+  fatigue?:
+    | { on: string; score: number; level: number; signals: string[]; message: string }
+    | undefined;
   /** Gates opened so far (document 08 §4); phase 4 fills this. */
   openGates?: string[] | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
@@ -93,6 +118,8 @@ export function readState(raw: unknown): AssignmentState {
     exercises,
     ...(s.skills ? { skills: s.skills } : {}),
     ...(s.aerobic ? { aerobic: s.aerobic } : {}),
+    ...(s.deload ? { deload: s.deload } : {}),
+    ...(s.fatigue ? { fatigue: s.fatigue } : {}),
     ...(s.pain ? { pain: s.pain } : {}),
     ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
@@ -128,6 +155,13 @@ export function startPainReturn(
     };
   }
   return { ...state, exercises };
+}
+
+/** True while a level-2 or level-3 deload the athlete accepted is running (document 13 §4). */
+export function deloadActive(state: AssignmentState, today: string): boolean {
+  const deload = state.deload;
+  if (!deload || deload.status !== 'ACTIVE' || !deload.startedOn) return false;
+  return today >= deload.startedOn;
 }
 
 /** Remembers the load an exercise was running at when pain landed on it (document 09 §10). */
@@ -233,6 +267,7 @@ export function recordDecision(input: RecordDecisionInput): AssignmentState {
   if (input.calibrationDelta !== undefined) {
     next.calibrationDeltas = [...(prev.calibrationDeltas ?? []), input.calibrationDelta].slice(-4);
   }
+  if (input.usedKg !== undefined) next.lastLiftedKg = input.usedKg;
   if (weekIndex === 2 && input.usedKg !== undefined) next.week2Kg = input.usedKg;
   if (decision.aboveTarget !== undefined) {
     next.weeksAboveTarget = decision.aboveTarget ? (prev.weeksAboveTarget ?? 0) + 1 : 0;

@@ -89,6 +89,16 @@ const PainLadderResponse = z.object({
   message: z.string(),
 });
 
+const DeloadResponse = z.object({
+  level: z.number().int(),
+  status: z.enum(['PROPOSED', 'ACTIVE', 'DONE']),
+  proposedOn: z.iso.date(),
+  startedOn: z.iso.date().optional(),
+  deferredTo: z.iso.date().optional(),
+  signals: z.array(z.string()),
+  reason: z.string(),
+});
+
 const PainQuestionResponse = z.object({
   joint: z.string(),
   kind: z.enum(['FOLLOW_UP', 'REVIEW']),
@@ -136,6 +146,16 @@ export const TodayResponse = z.object({
     .nullable(),
   /** Pitanja na koja atleta danas duguje odgovor (dokument 09 §3.1, §4.4). */
   painQuestions: z.array(PainQuestionResponse),
+  /** Današnje čitanje umora i predlog lake nedelje, ako ga ima (dokument 13 §3, §4). */
+  fatigue: z
+    .object({
+      score: z.number().int(),
+      level: z.number().int(),
+      signals: z.array(z.string()),
+      message: z.string(),
+      deload: DeloadResponse.nullable(),
+    })
+    .nullable(),
 });
 
 const WorkoutParams = z.object({ id: z.uuid() });
@@ -379,6 +399,27 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
         request.body.joint,
         request.body.answers,
       ),
+  );
+
+  typed.post(
+    '/athletes/:athleteId/deload',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Accept, defer or end a proposed deload week (document 13 §4)',
+        params: z.object({ athleteId: z.uuid() }),
+        body: z.object({ action: z.enum(['ACCEPT', 'DEFER', 'END']) }),
+        response: {
+          200: z.object({ deload: DeloadResponse.nullable(), message: z.string() }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) =>
+      service.answerDeload(request.user.id, request.params.athleteId, request.body.action),
   );
 
   typed.post(

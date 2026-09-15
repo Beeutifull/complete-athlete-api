@@ -42,19 +42,38 @@ describe('decide order (document 06 §3)', () => {
     });
   });
 
-  it('deload: −10% load, −30% volume, no progression; overrides via input', () => {
+  it('deload: glavna dizanja −10%, serije na 0,65, bez progresije (dokument 13 §4)', () => {
     expect(decide({ ...base, phase: 'DELOAD' })).toMatchObject({
       action: 'DELOAD',
       nextKg: 62.5,
-      volumeFactorToday: 0.7,
+      volumeFactorToday: 0.65,
     });
-    expect(
-      decide({ ...base, phase: 'DELOAD', deload: { weightPct: 20, volumePct: 50 } }),
-    ).toMatchObject({ nextKg: 55, volumeFactorToday: 0.5 });
     expect(
       decide({ ...base, phase: 'DELOAD', session: { ...base.session, step: { mode: 'none' } } })
         .nextKg,
     ).toBeUndefined();
+  });
+
+  it('plan sme da propiše drugačiji udeo serija u deloadu', () => {
+    const d = decide({ ...base, phase: 'DELOAD', deload: { setFactor: 0.5 } });
+    expect(d.volumeFactorToday).toBe(0.5);
+  });
+
+  it('deload ostavlja težinu pomoćnim vežbama, a skill nivou ne sudi', () => {
+    const accessory = decide({
+      ...base,
+      phase: 'DELOAD',
+      rule: { type: 'double_progression', repRange: [8, 12], sets: 3 },
+    });
+    expect(accessory).toMatchObject({ action: 'DELOAD', nextKg: 70 });
+
+    const skill = decide({
+      ...base,
+      phase: 'DELOAD',
+      rule: { type: 'skill_level', skillId: 'hang' },
+    });
+    expect(skill.action).toBe('DELOAD');
+    expect(skill.reason).toContain('ne testira');
   });
 
   it('assessment week defers', () => {
