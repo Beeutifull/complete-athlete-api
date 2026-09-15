@@ -404,8 +404,92 @@ zatvoreni; najvažniji su ovde, jer objašnjavaju zašto kod izgleda strože neg
 | **Prelazak faze imao je jednu priliku** | Provera se radila prvog dana granične nedelje i, ako padne, više se nikad nije ponovila; gate koji traži taj prelazak bio je trajno zatvoren. | Sudi se jednom **dnevno** po granici, pa nedelja može da se zatvori i kasnije; brojač se vodi po granici. |
 | **Restrikcija iz profila bila je večno „nova"** | Poredila se sa snimkom iz procene koji je nikad ne sadrži, pa je svaki sledeći prelazak faze padao. | Snimak flagova se pomera na početku svake nove faze. |
 
-## 30. Šta ostaje
+## 30. Efekti gate-ova i ponavljanje nedelje (COM-56)
 
-`unlocks.add`, `unlocks.replace` i `ifClosed.add` iz šablona još se ne primenjuju na strukturu
-sesije; gate za sada deluje kroz postojeći uslov `gateOpen` u override-ima. Isto i produžetak faze:
-odluka se donosi i beleži, ali kalendar se još ne ponavlja.
+Do sada je gate bio **odluka**: zna se da li stoji otvoren i zašto. Ovde postaje **posledica** — menja
+sadržaj sesije i, kad prelazak faze padne, kalendar plana.
+
+### 30.1 Modul
+
+`applyGateEffects(session, gates, openGates, planWeek)` u `resolve.ts` prepisuje **šablon sesije pre
+razrešavanja**, ne rezultat. To je jedina odluka koja ovde nosi težinu: slot koji gate doda prolazi
+kroz iste ACL, crvena-zastavica i bol filtere kao svaki drugi slot. Da se dodavalo posle, skok bi
+ulazio u plan zaobilazeći bezbednosne provere — tačno onaj sloj koji postoji zbog kolena.
+
+| Grana | Kad se primenjuje | Šta radi |
+| -- | -- | -- |
+| `unlocks.add` | gate otvoren | dodaje slot u imenovanu sekciju; ako sekcije nema, pravi je posle `afterSection` |
+| `unlocks.replace` | gate otvoren | menja recept cele sekcije (Zone 2 → VO2 intervali) |
+| `ifClosed.add` | gate zatvoren | „bezbedna atletika": KB swing, medicine ball, treći carry (dokument 08 §4.3) |
+| `ifClosed.remind` | gate zatvoren | podsetnik van sale; nije vežba i ne ulazi u sesiju |
+
+Tri pravila koja nisu očigledna:
+
+1. **Pre `notBeforeWeek` ne ulazi nijedna grana.** Zatvoren gate nije drugi plan; „bezbedna
+   atletika" je alternativa skoku od nedelje 9, ne dodatak nedelji 1. Bez ovoga je nedelja 1 nosila
+   tri serije više nego što u planu piše, što je i uhvatio postojeći test sa 32 planirane serije.
+2. **Otvoren gate ne primenjuje i zatvorenu granu.** Bezbedna alternativa nestaje istog trenutka
+   kad prava stvar sme.
+3. **GATED vežba prolazi ACL filter samo kroz svoj gate.** `unlockedExercises` daje tačno one
+   vežbe koje otvoreni gate uvodi; sve ostale GATED vežbe ostaju iza istog zida. Bol i crvena
+   zastavica je i dalje brišu — gate otvara vrata, ne ukida ostatak zaštite.
+
+### 30.2 Dve različite nedelje
+
+Produžetak faze (dokument 08 §3) traži da se poslednja nedelja faze **ponovi sa istim parametrima**.
+Odatle dve nedelje koje se do sada nisu razlikovale:
+
+```
+kalendarska nedelja = dana od startDate / 7 + 1        # nikad se ne pomera
+planska nedelja     = kalendarska − broj produžetaka   # ono što se trenira
+```
+
+| Čita | Koju nedelju | Zašto |
+| -- | -- | -- |
+| `locateWeek`, razrešavanje sesije, Pravilo D, Pravilo F | plansku | ponavlja se sadržaj, sa istim dozama |
+| kriterijumi gate-ova (`weekIndex ≥ 8`, `notBeforeWeek`) | kalendarsku | produžetak ne kupuje nazad nedelju aerobne baze |
+| prozor postojećih treninga u nedelji | kalendarsku | treninzi se vode po datumu |
+
+Posledice koje su tražile odluku:
+
+* **Ponovljena nedelja nema planirani skok.** `programmedStep = false` za sve `rpe_based` vežbe te
+  nedelje, uključujući i korak Pravila F. Inače bi ponavljanje bilo teže od nedelje koju ponavlja.
+* **Provera se sada radi jednom nedeljno, ne jednom dnevno.** Kad provera padne, planska nedelja se
+  vrati na granicu, pa `transitionAt` ćuti sve dok kalendar ne donese sledeću — tačno sedam dana,
+  kako dokument i traži. Dnevni brojač iz COM-54 ostaje kao druga brava.
+* **Treći pad ne ulazi u brojač.** Posle dva produžetka predlog je ponovna procena; da se i treći
+  pad upisao, planska nedelja bi krenula unazad.
+* **`phase.attempting` prati granicu, ne nedelju.** Nedelja 8 koja se ponavlja i dalje pokušava
+  `8->9`; bez toga bi atleta video „sredina faze" u nedelji koja postoji baš zbog prelaska.
+
+### 30.3 Podsetnici
+
+`remind: { week: 9, message: gate_jump_physio }` je jedino mesto gde plan traži nešto **van sale**.
+Tekst ne stoji u seed-u nego u `GATE_REMINDER_TEXT`: plan imenuje poruku, jezik je u engine-u, a id
+koji katalog ne poznaje ne stiže do atlete kao sirov identifikator. Uz poruku idu i brojevi koje je
+gate pročitao (`gateValues`), jer dokument 08 §4.3 traži baš to — „ovo su tvoji rezultati iz sale
+koje možeš da poneseš". Zato `gateStatus` u stanju sada nosi i izmerene vrednosti: metrike se čitaju
+jednom dnevno, a podsetnik se prikazuje svakog dana te nedelje.
+
+Podsetnik se vidi u svojoj planskoj nedelji i ponovo na sledećoj **proceni**, nikad češće. U ovom
+makrociklusu procena je nedelja 7, dakle pre nedelje 9, pa se ponavljanje prvi put dešava tek u
+makrociklusu 2.
+
+### 30.4 Testovi
+
+Engine: produžeci se sabiraju po granicama, buduća pala nedelja ne pomera prošlu, plan ne pada ispod
+nedelje 1, treći pad daje `REASSESS`; podsetnik ćuti kad je gate otvoren, ćuti u nedelji 10, nosi
+izmereno i preskače neizmereno, i ne prikazuje nepoznat id. Resolve: zatvorena grana ne ulazi u
+nedelju 1 ni 6 a ulazi u 9, POWER sekcija sleće odmah posle SKILL-a, crvena zastavica briše skok
+koji je gate dodao.
+
+API (pravo vreme, bez putovanja kroz `?date=`): pala provera u kalendarskoj nedelji 9 vraća plan na
+nedelju 8 sa `repeated: true` i `attempting: "8->9"`; sesija te nedelje završena u ciljnom RPE daje
+`HOLD` sa razlogom „bez programiranog skoka"; podsetnik se vidi u planskoj nedelji 9 zajedno sa
+izmerenim `lsiQuad`.
+
+## 31. Šta ostaje
+
+Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
+praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke
+van sale, podsetnik ide tamo.

@@ -434,3 +434,109 @@ describe('Rule C and Rule D targets carried by the state (documents 06 §6, §7)
     expect(z.minutes).toBe(40);
   });
 });
+
+// ------------------------------------------------- COM-56: efekti gate-ova na strukturu sesije
+
+const resolveWithGates = (week: number, sessionId: string, openGates: string[]) =>
+  resolveSession({
+    template,
+    blockId: week > 6 ? 'block_2' : 'block_1',
+    weekIndex: week > 6 ? week - 7 : week,
+    sessionId,
+    date: '2026-11-09',
+    athlete: {
+      parameterValues: reference,
+      exercises,
+      skills: ladders,
+      state: { openGates },
+    },
+  });
+
+describe('gate efekti menjaju strukturu sesije (dokument 08 §4)', () => {
+  it('zatvoren gate za skok dodaje bezbedne vežbe umesto skoka', () => {
+    const b = resolveWithGates(9, 'B', []);
+    const ids = b.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(ids).not.toContain('box_jump');
+
+    const c = resolveWithGates(9, 'C', []);
+    const cIds = c.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(cIds).toContain('kettlebell_swing');
+    expect(cIds).toContain('medicine_ball_chest_pass');
+
+    const a = resolveWithGates(9, 'A', []);
+    expect(a.sections.flatMap((s) => s.slots).map((s) => s.exerciseId)).toContain(
+      'front_rack_carry',
+    );
+  });
+
+  it('otvoren gate dodaje skok i sklanja bezbednu alternativu', () => {
+    const b = resolveWithGates(9, 'B', ['jumping']);
+    const ids = b.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(ids).toContain('box_jump');
+
+    const c = resolveWithGates(9, 'C', ['jumping']);
+    const cIds = c.sections.flatMap((s) => s.slots).map((s) => s.exerciseId);
+    expect(cIds).not.toContain('kettlebell_swing');
+  });
+
+  it('skok ulazi u svoju sekciju, odmah posle skill rada', () => {
+    const b = resolveWithGates(9, 'B', ['jumping']);
+    const types = b.sections.map((s) => s.type);
+    expect(types).toContain('POWER');
+    expect(types.indexOf('POWER')).toBe(types.indexOf('SKILL') + 1);
+  });
+
+  it('otvoren gate za intervale menja aerobni blok, ne ceo plan', () => {
+    const closed = resolveWithGates(9, 'C', []);
+    const open = resolveWithGates(9, 'C', ['vo2_intervals']);
+    const zone2Of = (s: typeof closed) => s.sections.find((x) => x.type === 'ZONE_2')?.slots ?? [];
+    expect(zone2Of(closed)[0]?.rpeTarget?.max).toBeLessThan(5);
+    // intervalni recept nosi RPE 8–9
+    expect(zone2Of(open)[0]?.rpeTarget?.max).toBe(9);
+    // ostatak sesije je nepromenjen
+    expect(open.sections.map((s) => s.type)).toEqual(closed.sections.map((s) => s.type));
+  });
+
+  it('vežba koju gate doda prolazi kroz iste bezbednosne filtere', () => {
+    // crvena zastavica na kolenu briše skok isto kao i svaku drugu vežbu donjeg dela
+    const blocked = resolveSession({
+      template,
+      blockId: 'block_2',
+      weekIndex: 2,
+      sessionId: 'B',
+      date: '2026-11-09',
+      athlete: {
+        parameterValues: reference,
+        exercises,
+        skills: ladders,
+        state: { openGates: ['jumping'] },
+        live: { redFlagJoints: ['knee_l'] },
+      },
+    });
+    expect(blocked.sections.flatMap((s) => s.slots).map((s) => s.exerciseId)).not.toContain(
+      'box_jump',
+    );
+  });
+
+  it('gate koji ne pominje ovu sesiju je ne dira', () => {
+    const z = resolveWithGates(9, 'Z', ['jumping']);
+    const zClosed = resolveWithGates(9, 'Z', []);
+    expect(z.sections.flatMap((s) => s.slots).map((s) => s.exerciseId)).toEqual(
+      zClosed.sections.flatMap((s) => s.slots).map((s) => s.exerciseId),
+    );
+  });
+
+  it('pre najranije nedelje gate-a ne ulazi ni zatvorena grana', () => {
+    // zatvoren gate nije drugi plan: „bezbedna atletika" je alternativa skoku od nedelje 9,
+    // a ne dodatak nedelji 1. Bez ovoga bi nedelja 1 nosila tri serije više nego što piše u planu.
+    const ids = (week: number, sessionId: string) =>
+      resolveWithGates(week, sessionId, [])
+        .sections.flatMap((s) => s.slots)
+        .map((s) => s.exerciseId);
+    expect(ids(1, 'A')).not.toContain('front_rack_carry');
+    expect(ids(1, 'C')).not.toContain('kettlebell_swing');
+    expect(ids(6, 'C')).not.toContain('medicine_ball_chest_pass');
+    // a od nedelje 9 ulazi
+    expect(ids(9, 'A')).toContain('front_rack_carry');
+  });
+});

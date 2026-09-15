@@ -1,11 +1,16 @@
 import type {
   Exercise,
   ExerciseSlot,
+  Gate,
+  GateAddition,
+  GateReplacement,
   ParameterValues,
   ProgramTemplate,
   ResolvedSection,
   ResolvedSession,
   ResolvedSlot,
+  Section,
+  SessionTemplate,
   SharedSection,
   SharedSlot,
   SlotOverride,
@@ -147,13 +152,25 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
     flags: new Set([...frozen.mobility, ...restrictions, ...clearance]),
     aclRestricted: restrictions.some((f) => f.startsWith('acl_')),
     deload: input.athlete.state?.deloadActive === true,
+    gateUnlocked: new Set<string>(),
     painful: new Set(live?.painfulExerciseIds ?? []),
     painJoints: (live?.painJoints ?? []).map(jointKey),
     kneeRedFlag: (live?.redFlagJoints ?? []).some((j) => j.startsWith('knee')),
   };
 
   const slotRules: SlotRule[] = [];
-  const sections: ResolvedSection[] = session.sections.map((section, sectionIndex) => {
+  // Gate effects are applied to the **template**, before anything is resolved, so a slot a gate
+  // adds goes through exactly the same path as every other slot: ACL classification, red flags,
+  // pain substitutions, skill ladders and load derivation. A gate must not be a side door.
+  const open = new Set(input.athlete.state?.openGates ?? []);
+  const planWeek = absolutePlanWeek(input.template, input.blockId, input.weekIndex);
+  const gated = applyGateEffects(session, input.template.gates ?? [], open, planWeek);
+  // A GATED exercise never reaches an ACL-restricted athlete on its own (document 10 §1). An open
+  // gate **is** that exception, and only for the exercises that gate itself unlocks: everything
+  // else stays behind the same wall.
+  ctx.gateUnlocked = unlockedExercises(input.template.gates ?? [], open);
+
+  const sections: ResolvedSection[] = gated.sections.map((section, sectionIndex) => {
     if (section.ref !== undefined) {
       const key =
         section.refEvenWeeks !== undefined && input.weekIndex % 2 === 0
@@ -204,6 +221,98 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
     },
     slotRules,
   };
+}
+
+/** Plan week of a week inside a block: gates count weeks from day one, blocks from their start. */
+export function absolutePlanWeek(
+  template: ProgramTemplate,
+  blockId: string,
+  weekInBlock: number,
+): number {
+  let offset = 0;
+  for (const block of template.blocks) {
+    if (block.meta.id === blockId) return offset + weekInBlock;
+    offset += block.meta.weeks;
+  }
+  return weekInBlock;
+}
+
+/** Exercise ids the open gates put into a session; nothing else may pass the GATED filter. */
+export function unlockedExercises(
+  gates: readonly Gate[],
+  openGates: ReadonlySet<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const gate of gates) {
+    if (!openGates.has(gate.id)) continue;
+    for (const addition of gate.unlocks?.add ?? []) ids.add(addition.slot.exerciseId);
+    if (gate.unlocks?.replace) ids.add(gate.unlocks.replace.with.exerciseId);
+  }
+  return ids;
+}
+
+/**
+ * Rewrites a session template with what the open and closed gates ask for (document 08 §4).
+ * `unlocks` applies when the gate stands open, `ifClosed` when it does not; a gate that is open
+ * never also applies its closed branch, so the safe alternative disappears the moment the real
+ * thing is allowed.
+ */
+export function applyGateEffects(
+  session: SessionTemplate,
+  gates: readonly Gate[],
+  openGates: ReadonlySet<string>,
+  planWeek: number,
+): SessionTemplate {
+  let result = session;
+  for (const gate of gates) {
+    // Neither branch exists before the gate's earliest week. The closed branch is the alternative
+    // to an unlock, not a second plan: without this, week 1 would carry the safe athletics that
+    // document 08 §4.3 writes for week 9 — heavier than the week the athlete is actually in.
+    if (planWeek < gate.notBeforeWeek) continue;
+    const effect = openGates.has(gate.id) ? gate.unlocks : gate.ifClosed;
+    if (!effect) continue;
+    for (const addition of effect.add) {
+      if (addition.session !== session.meta.id) continue;
+      result = addSlot(result, addition);
+    }
+    if (effect.replace && effect.replace.session === session.meta.id) {
+      result = replaceSection(result, effect.replace);
+    }
+  }
+  return result;
+}
+
+/**
+ * Adds a slot to the named section. When the session has no such section, one is created in the
+ * place the plan asks for — after `afterSection`, or at the end. A POWER block that landed after
+ * the accessories instead of after the skill work would be a different session.
+ */
+function addSlot(session: SessionTemplate, addition: GateAddition): SessionTemplate {
+  const sections = [...session.sections];
+  const existing = sections.findIndex((s) => s.type === addition.section && s.ref === undefined);
+  if (existing >= 0) {
+    const target = sections[existing] as Section;
+    sections[existing] = { ...target, slots: [...(target.slots ?? []), addition.slot] };
+    return { ...session, sections };
+  }
+  const created: Section = { type: addition.section, slots: [addition.slot], addIf: [] };
+  const after =
+    addition.afterSection !== undefined
+      ? sections.findIndex((s) => s.type === addition.afterSection)
+      : -1;
+  if (after >= 0) sections.splice(after + 1, 0, created);
+  else sections.push(created);
+  return { ...session, sections };
+}
+
+/** Swaps what a section prescribes, e.g. the Saturday Zone 2 block for intervals (document 08 §4.2). */
+function replaceSection(session: SessionTemplate, replacement: GateReplacement): SessionTemplate {
+  const sections = session.sections.map((section) =>
+    section.type === replacement.section && section.ref === undefined
+      ? { ...section, slots: [replacement.with] }
+      : section,
+  );
+  return { ...session, sections };
 }
 
 /**
@@ -275,6 +384,8 @@ interface Ctx {
   flags: ReadonlySet<string>;
   aclRestricted: boolean;
   deload: boolean;
+  /** Exercises an open gate unlocked; the only ones allowed past the GATED filter. */
+  gateUnlocked: ReadonlySet<string>;
   painful: ReadonlySet<string>;
   painJoints: readonly string[];
   kneeRedFlag: boolean;
@@ -404,7 +515,13 @@ function resolveMergedSlot(
   const exerciseId = swap?.exerciseId ?? plannedId;
   const exercise = swap ? (ctx.input.athlete.exercises.get(exerciseId) as Exercise) : planned;
   // GATED exercises never reach an ACL-restricted athlete outside a gate (document 10 §1, validator rule 6)
-  if (ctx.aclRestricted && exercise.aclClassification === 'GATED') return null;
+  if (
+    ctx.aclRestricted &&
+    exercise.aclClassification === 'GATED' &&
+    !ctx.gateUnlocked.has(exercise.id)
+  ) {
+    return null;
+  }
   if (blockedByRedFlag(exercise.id, ctx)) return null;
 
   const p = slot.prescription;

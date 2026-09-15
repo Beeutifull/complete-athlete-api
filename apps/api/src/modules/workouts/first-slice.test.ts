@@ -209,7 +209,14 @@ describe('GET /workouts/today (document 07 §6)', () => {
     const elapsed = performance.now() - started;
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.week).toEqual({ index: 1, blockId: 'block_1', weekInBlock: 1, kind: 'TRAINING' });
+    expect(body.week).toEqual({
+      index: 1,
+      blockId: 'block_1',
+      weekInBlock: 1,
+      kind: 'TRAINING',
+      calendar: 1,
+      repeated: false,
+    });
     expect(body.schedule.next).toBe('A');
     expect(body.workout).toMatchObject({
       status: 'PLANNED',
@@ -362,6 +369,8 @@ describe('GET /workouts/today (document 07 §6)', () => {
       blockId: 'block_1',
       weekInBlock: 3,
       kind: 'TRAINING',
+      calendar: 3,
+      repeated: false,
     });
     const squat = (res.json().session as ResolvedSession).sections
       .flatMap((s) => s.slots)

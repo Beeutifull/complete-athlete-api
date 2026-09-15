@@ -7,9 +7,15 @@ import {
   checkPhaseTransition,
   evaluateCriterion,
   evaluateGates,
+  type GateReminderSpec,
   type GateSpec,
+  gateReminders,
+  gateValues,
+  isRepeatedWeek,
   type MetricInput,
+  planWeekAt,
   readMetric,
+  repeatedWeeks,
 } from './gates.js';
 
 const seed = checkSeed(readSeedDir(join(import.meta.dirname, '..', '..', '..', 'seed'))).seed;
@@ -468,5 +474,106 @@ describe('nalazi iz recenzije: tiho propuštanje (dokument 08 §4)', () => {
     const result = evaluateGates([gateOf('vo2_intervals')], partial)[0];
     expect(result?.reason).toContain('nije izmereno');
     expect(result?.reason).toContain('nedostaje');
+  });
+});
+
+describe('produžetak faze pomera plansku nedelju (dokument 08 §3)', () => {
+  it('nedelja u kojoj je provera pala ponavlja prethodnu plansku nedelju', () => {
+    const checks = { '2->3': { checkedOn: '2026-09-28', failedWeeks: [3] } };
+    // kalendar ide dalje, plan se vraća na nedelju 2 i tek sledeće nedelje pokušava ponovo
+    expect(planWeekAt(3, repeatedWeeks(checks))).toBe(2);
+    expect(planWeekAt(4, repeatedWeeks(checks))).toBe(3);
+    expect(planWeekAt(5, repeatedWeeks(checks))).toBe(4);
+    expect(isRepeatedWeek(checks, 3)).toBe(true);
+    expect(isRepeatedWeek(checks, 4)).toBe(false);
+  });
+
+  it('dva produžetka pomeraju plan za dve nedelje, ne za jednu', () => {
+    const checks = { '2->3': { checkedOn: '2026-10-05', failedWeeks: [3, 4] } };
+    expect(planWeekAt(4, repeatedWeeks(checks))).toBe(2);
+    expect(planWeekAt(5, repeatedWeeks(checks))).toBe(3);
+  });
+
+  it('produžeci na različitim granicama se sabiraju', () => {
+    const checks = {
+      '2->3': { checkedOn: '2026-09-28', failedWeeks: [3] },
+      '4->5': { checkedOn: '2026-10-19', failedWeeks: [6] },
+    };
+    expect(repeatedWeeks(checks)).toEqual(new Set([3, 6]));
+    expect(planWeekAt(6, repeatedWeeks(checks))).toBe(4);
+    expect(planWeekAt(9, repeatedWeeks(checks))).toBe(7);
+  });
+
+  it('buduća pala nedelja ne pomera prošlu', () => {
+    // stanje se čita i za ranije datume; nedelja 5 ne sme da promeni šta je nedelja 3 trenirala
+    const checks = { '4->5': { checkedOn: '2026-10-19', failedWeeks: [5] } };
+    expect(planWeekAt(3, repeatedWeeks(checks))).toBe(3);
+  });
+
+  it('plan nikad ne pada ispod nedelje 1', () => {
+    expect(planWeekAt(1, new Set([1, 2, 3]))).toBe(1);
+  });
+
+  it('treći pad ne ulazi u brojač: predlog je ponovna procena, ne još jedna ista nedelja', () => {
+    const failing: MetricInput = {
+      ...base,
+      strengthSessions: [{ date: '2026-11-02', status: 'ABANDONED' }],
+      checkIns: [{ date: '2026-11-08', score: 19 }],
+    };
+    expect(checkPhaseTransition(failing, 0).action).toBe('EXTEND');
+    expect(checkPhaseTransition(failing, 1).action).toBe('EXTEND');
+    expect(checkPhaseTransition(failing, 2).action).toBe('REASSESS');
+  });
+});
+
+describe('podsetnici gate-ova (dokument 08 §4.3)', () => {
+  const jumping = template.gates.find((g) => g.id === 'jumping') as GateReminderSpec;
+  const closed = new Set<string>();
+
+  it('zatvoren gate podseća u svojoj nedelji i ćuti ostalih', () => {
+    const week9 = gateReminders([jumping], closed, { plan: 9, kind: 'TRAINING' });
+    expect(week9).toHaveLength(1);
+    expect(week9[0]?.messageId).toBe('gate_jump_physio');
+    expect(week9[0]?.text).toContain('fizioterapeuta');
+    expect(gateReminders([jumping], closed, { plan: 10, kind: 'TRAINING' })).toEqual([]);
+    expect(gateReminders([jumping], closed, { plan: 8, kind: 'TRAINING' })).toEqual([]);
+  });
+
+  it('ponavlja se na sledećoj proceni, ne svake nedelje', () => {
+    expect(gateReminders([jumping], closed, { plan: 13, kind: 'ASSESSMENT' })).toHaveLength(1);
+    expect(gateReminders([jumping], closed, { plan: 13, kind: 'TRAINING' })).toEqual([]);
+  });
+
+  it('otvoren gate više ne podseća na ono što je čekao', () => {
+    const open = new Set(['jumping']);
+    expect(gateReminders([jumping], open, { plan: 9, kind: 'TRAINING' })).toEqual([]);
+  });
+
+  it('nosi izmerene brojeve, a preskače ono što niko nije izmerio', () => {
+    const measured: MetricInput = {
+      ...base,
+      weekIndex: 9,
+      clinical: { lsiQuad: 0.82, kosAdls: 78 },
+    };
+    const result = evaluateGates([gateOf('jumping')], measured)[0];
+    if (!result) throw new Error('no gate result');
+    const values = gateValues(result);
+    expect(values).toContainEqual({ metric: 'lsiQuad', actual: 0.82 });
+    expect(values.map((v) => v.metric)).not.toContain('grs');
+
+    const text = gateReminders([jumping], closed, { plan: 9, kind: 'TRAINING' }, [
+      { id: 'jumping', values },
+    ])[0]?.text;
+    expect(text).toContain('lsiQuad: 0.82');
+    expect(text).toContain('kosAdls: 78');
+    expect(text).not.toContain('grs');
+  });
+
+  it('nepoznata poruka ne stiže do atlete kao sirov identifikator', () => {
+    const unknown: GateReminderSpec = {
+      id: 'x',
+      ifClosed: { remind: { week: 9, message: 'nema_ovakve_poruke' } },
+    };
+    expect(gateReminders([unknown], closed, { plan: 9, kind: 'TRAINING' })).toEqual([]);
   });
 });
