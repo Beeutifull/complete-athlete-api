@@ -19,6 +19,15 @@ let handle: DbHandle;
 let app: FastifyInstance;
 let auth: { authorization: string };
 let athleteId = '';
+/**
+ * Plan se postavlja tako da je **stvarni današnji dan** nedelja 9 plana. Ranija verzija testa je
+ * putovala u budućnost preko `?date=`, što je sakrivalo to da upis sme samo za stvarni dan.
+ */
+const TODAY = new Date().toISOString().slice(0, 10);
+const shift = (days: number) =>
+  new Date(Date.parse(`${TODAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+/** Ponedeljak nedelje 1 je 56 dana pre danas, pa je danas u nedelji 9. */
+const START = shift(-56);
 
 interface Gate {
   id: string;
@@ -71,7 +80,7 @@ beforeAll(async () => {
   await post(`/athletes/${athleteId}/assessments`, referenceAssessment);
   await post(`/athletes/${athleteId}/assignments`, {
     templateId: 'hybrid_return_foundation_v1',
-    startDate: '2026-09-14',
+    startDate: START,
   });
 }, 120_000);
 
@@ -82,8 +91,8 @@ afterAll(async () => {
 });
 
 describe('gate-ovi se odlučuju iz istorije, ne iz kalendara (dokument 08 §4)', () => {
-  it('svaki gate iz plana dolazi uz razlog zašto je zatvoren', async () => {
-    const gates = await gatesOn('2026-09-16');
+  it('svaki gate iz plana dolazi uz razlog, i nijedan nije otvoren bez podataka', async () => {
+    const gates = await gatesOn(TODAY);
     expect(gates.map((g) => g.id).sort()).toEqual([
       'jumping',
       'running',
@@ -91,17 +100,20 @@ describe('gate-ovi se odlučuju iz istorije, ne iz kalendara (dokument 08 §4)',
       'vo2_intervals',
     ]);
     expect(gates.every((g) => g.open === false)).toBe(true);
-    // u prvoj nedelji razlog je kalendar, jer nijedan gate ne sme ranije
-    expect(gate(gates, 'vo2_intervals').reason).toContain('nedelji 9');
+    // aerobna baza nije građena, pa gate za intervale to i kaže
+    expect(gate(gates, 'vo2_intervals').reason).toContain('zone2MinutesLast2Weeks');
   });
 
-  it('gate za skok ostaje zatvoren i kaže da merenja nedostaju, ne da si pao', async () => {
-    const jumping = gate(await gatesOn('2026-09-16'), 'jumping');
+  it('zatvoren gate kaže da merenja nedostaju, ne da si pao na testu', async () => {
+    const jumping = gate(await gatesOn(TODAY), 'jumping');
     expect(jumping.open).toBe(false);
-    expect(jumping.reason).toContain('nedelji 9');
+    // ovo je suština: šest kliničkih stavki nije izmereno, nijedna nije „ne"
+    expect(jumping.reason).toContain('nije izmereno');
+    expect(jumping.reason).toContain('lsiQuad');
+    expect(jumping.reason).not.toContain('nedostaje');
   });
 
-  it('sa svim merenjima iz sale i dalje traži saglasnost stručnjaka', async () => {
+  it('merenja iz sale ne zamenjuju saglasnost, ni kad se upišu pod njenim imenom', async () => {
     await patch(`/athletes/${athleteId}`, {
       profile: {
         clinicalMeasures: {
@@ -110,19 +122,42 @@ describe('gate-ovi se odlučuju iz istorije, ne iz kalendara (dokument 08 §4)',
           bilateralLandingPainFree: true,
           kosAdls: 88,
           grs: 70,
+          // pokušaj da se saglasnost upiše kao merenje: ne sme da prođe
+          jumping: true,
         },
       },
     });
-    // nedelja 9 je 2026-11-09; kalendar više nije prepreka
-    const jumping = gate(await gatesOn('2026-11-09'), 'jumping');
+    const jumping = gate(await gatesOn(TODAY), 'jumping');
     expect(jumping.open).toBe(false);
     expect(jumping.reason).toContain('clinicianClearance');
+  });
 
-    await patch(`/athletes/${athleteId}`, {
+  it('tek upisana saglasnost otvara gate, i to istog dana', async () => {
+    const res = await patch(`/athletes/${athleteId}`, {
       profile: { clinicianClearance: ['strength', 'jumping'] },
     });
-    const cleared = gate(await gatesOn('2026-11-10'), 'jumping');
-    expect(cleared.open).toBe(true);
+    expect(res.statusCode).toBe(200);
+    const jumping = gate(await gatesOn(TODAY), 'jumping');
+    expect(jumping.open).toBe(true);
+  });
+
+  it('prijava bola posle otvaranja zatvara gate isti dan, ne sutra', async () => {
+    const before = gate(await gatesOn(TODAY), 'jumping');
+    expect(before.open).toBe(true);
+
+    const day = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    const workoutId = day.json().workout.id as string;
+    const report = await post(`/workouts/${workoutId}/pain`, {
+      joint: 'knee_l',
+      class: 'OSTAR_ILI_NEOBICAN',
+      severity: 6,
+      exerciseId: 'back_squat',
+    });
+    expect(report.statusCode).toBe(201);
+
+    const after = gate(await gatesOn(TODAY), 'jumping');
+    expect(after.open).toBe(false);
+    expect(after.reason).toContain('knee_l');
   });
 
   it('izmena kliničkih mera ne briše ono što je već upisano', async () => {
@@ -133,18 +168,20 @@ describe('gate-ovi se odlučuju iz istorije, ne iz kalendara (dokument 08 §4)',
     expect(measures.lsiQuad).toBe(0.94);
   });
 
-  it('gate za VO2 intervale traži aerobne minute, pa ostaje zatvoren bez njih', async () => {
-    const vo2 = gate(await gatesOn('2026-11-11'), 'vo2_intervals');
-    expect(vo2.open).toBe(false);
-    // nijedna Zone 2 sesija nije zabeležena, pa se minuti ne znaju
-    expect(vo2.reason).toContain('zone2MinutesLast2Weeks');
+  it('pogled u budući dan ne otvara gate niti upisuje odluku', async () => {
+    const future = shift(30);
+    const peeked = await gatesOn(future);
+    const jumping = gate(peeked, 'jumping');
+    // stanje ostaje ono od danas, ma koji datum klijent tražio
+    expect(jumping.open).toBe(false);
+    const stillToday = gate(await gatesOn(TODAY), 'jumping');
+    expect(stillToday.reason).toBe(jumping.reason);
   });
 });
 
 describe('prelazak faze se proverava na granici (dokument 08 §3)', () => {
-  it('nedelja bez ijedne odrađene sesije ne zatvara fazu', async () => {
-    // nedelja 3 je prva granica; ništa nije odrađeno, pa faza ne sme da se zatvori
-    const res = await get(`/athletes/${athleteId}/workouts/today?date=2026-09-28`);
+  it('granica bez odrađenih sesija ne prolazi, i razlog imenuje uzrok', async () => {
+    const res = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     const phase = res.json().phase as {
       extensions: number;
       reason: string;
@@ -152,25 +189,28 @@ describe('prelazak faze se proverava na granici (dokument 08 §3)', () => {
       attempting: string | null;
     } | null;
     expect(phase).not.toBeNull();
+    expect(phase?.attempting).toBe('8->9');
     expect(phase?.lastTransition).toBeNull();
-    expect(phase?.reason).toMatch(/Ponavljamo|ponovnu procenu/);
-    expect(phase?.attempting).toBe('2->3');
+    // uzrok, ne bilo koji razlog pada
+    expect(phase?.reason).toContain('completion');
     expect(phase?.extensions).toBe(1);
   });
 
-  it('ista granica se proverava jednom, ma koliko puta otvorio plan', async () => {
-    const first = await get(`/athletes/${athleteId}/workouts/today?date=2026-09-29`);
-    const before = first.json().phase.extensions as number;
-    for (const date of ['2026-09-30', '2026-10-01']) {
-      await get(`/athletes/${athleteId}/workouts/today?date=${date}`);
+  it('ista granica se proverava jednom dnevno, ma koliko puta otvorio plan', async () => {
+    const before = (await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`)).json().phase;
+    for (let i = 0; i < 3; i += 1) {
+      await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
     }
-    const again = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-02`);
-    expect(again.json().phase.extensions).toBe(before);
+    const after = (await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`)).json().phase;
+    expect(after.extensions).toBe(before.extensions);
   });
 
-  it('sredina faze ne pokreće novu proveru', async () => {
-    const boundary = await get(`/athletes/${athleteId}/workouts/today?date=2026-10-19`);
-    // nedelja 6 nije granica, pa odluka ostaje ona sa poslednje granice
-    expect(boundary.json().phase?.lastTransition).toBeNull();
+  it('pogled u raniju nedelju ne resetuje brojač na granici', async () => {
+    const before = (await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`)).json().phase;
+    // nedelja 3 je druga granica; gledanje u nju ne sme da dira stanje nedelje 9
+    await get(`/athletes/${athleteId}/workouts/today?date=${shift(-42)}`);
+    const after = (await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`)).json().phase;
+    expect(after.attempting).toBe('8->9');
+    expect(after.extensions).toBe(before.extensions);
   });
 });

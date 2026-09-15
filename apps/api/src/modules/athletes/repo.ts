@@ -14,6 +14,8 @@ export interface AthleteRow {
   trainingStatus: string | null;
   profile: AthleteProfile;
   createdAt: Date;
+  /** Bumped on every profile change; the gate pass re-runs when it moves (document 08 §4). */
+  updatedAt: Date;
 }
 
 export interface NewAthlete {
@@ -54,6 +56,7 @@ const columns = {
   trainingStatus: athletes.trainingStatus,
   profile: athletes.profile,
   createdAt: athletes.createdAt,
+  updatedAt: athletes.updatedAt,
 };
 
 export function drizzleAthleteRepo(db: Db): AthleteRepo {

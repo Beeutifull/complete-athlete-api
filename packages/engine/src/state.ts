@@ -46,12 +46,14 @@ export interface ExerciseState {
 export interface PhaseState {
   /** The transition last made, as `"4->5"`; gates may name it as a criterion. */
   lastTransition?: string | undefined;
-  /** Plan week the last check ran for, so it runs once per boundary. */
-  checkedForWeek?: number | undefined;
-  /** The transition currently being attempted, as `"4->5"`; extensions are counted per boundary. */
-  attempting?: string | undefined;
-  /** Extensions used at **this** boundary; the third failure asks for a reassessment. */
-  extensions?: number | undefined;
+  /**
+   * One entry per boundary, keyed by its label. Kept per boundary and re-judged once a day, so a
+   * phase that failed on Monday can still close on Friday, and revisiting an earlier week cannot
+   * reset a later one's counter.
+   */
+  checks?: Record<string, { checkedOn: string; failedWeeks: number[] }> | undefined;
+  /** Mobility and movement flags when the current phase began; new ones block the transition. */
+  flagsAtStart?: string[] | undefined;
   /** Why the phase did not close, for the athlete. */
   reason?: string | undefined;
 }
@@ -98,6 +100,17 @@ export interface AssignmentState {
   skills?: Record<string, SkillState> | undefined;
   /** Zone 2 dose the weekly rule allowed, and what it saw (document 06 §7). */
   aerobic?: AerobicState | undefined;
+  /**
+   * The day the daily pass (gates, phase, fatigue) last ran. Its own field, not a flag borrowed
+   * from another domain: week one has no fatigue reading, and inventing an empty one to make a
+   * cache work would hand the client a reading that was never taken.
+   */
+  checkedOn?: string | undefined;
+  /**
+   * The athlete profile as it stood when that pass ran. A clearance written at noon has to open
+   * its gate at noon, not tomorrow; the same goes for a restriction added mid-block.
+   */
+  checkedProfileAt?: string | undefined;
   /** An open deload: proposed, accepted or running (document 13 §4). */
   deload?: DeloadState | undefined;
   /**
@@ -135,6 +148,8 @@ export function readState(raw: unknown): AssignmentState {
     exercises,
     ...(s.skills ? { skills: s.skills } : {}),
     ...(s.aerobic ? { aerobic: s.aerobic } : {}),
+    ...(s.checkedOn ? { checkedOn: s.checkedOn } : {}),
+    ...(s.checkedProfileAt ? { checkedProfileAt: s.checkedProfileAt } : {}),
     ...(s.deload ? { deload: s.deload } : {}),
     ...(s.fatigue ? { fatigue: s.fatigue } : {}),
     ...(s.pain ? { pain: s.pain } : {}),

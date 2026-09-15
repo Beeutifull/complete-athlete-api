@@ -71,8 +71,14 @@ export interface MetricInput {
   driftTests: readonly { date: string; pct: number; minutes: number }[];
   /** Holds, for `deadHangSeconds`: one entry per session with the best set. */
   holds: readonly { exerciseId: string; date: string; seconds: number }[];
-  /** Clinical values, written to the athlete profile by a clinician; absent until then. */
+  /** Clinical measurements from the athlete profile; absent until someone writes them. */
   clinical?: Readonly<Record<string, number | string | boolean>> | undefined;
+  /**
+   * Names a clinician has cleared. Kept apart from `clinical` on purpose: if the two shared one
+   * namespace, writing a measurement called `jumping` would satisfy the clearance criterion and
+   * the gate that exists to require a professional would open without one.
+   */
+  clearances?: readonly string[] | undefined;
   assessmentCompleted?: boolean | undefined;
   /** The transition the plan last made, as `"4->5"`. */
   lastPhaseTransition?: string | undefined;
@@ -81,12 +87,20 @@ export interface MetricInput {
 /** What a metric answered: a value, or nothing because it has never been measured. */
 export type MetricValue = number | string | boolean | null;
 
+/** A drift test older than this no longer describes the athlete (document 06 §7 retests every 3–4 weeks). */
+export const DRIFT_MAX_AGE_DAYS = 28;
+
 const dayMs = 86_400_000;
 const parse = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 const daysBetween = (from: string, to: string) => Math.round((parse(to) - parse(from)) / dayMs);
 const within = (date: string, today: string, days: number) => {
   const diff = daysBetween(date, today);
   return diff >= 0 && diff < days;
+};
+/** Inclusive window: "within 14 days" still blocks on the fourteenth day. */
+const withinInclusive = (date: string, today: string, days: number) => {
+  const diff = daysBetween(date, today);
+  return diff >= 0 && diff <= days;
 };
 const mean = (values: readonly number[]) =>
   values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length;
@@ -105,7 +119,9 @@ export function readMetric(criterion: Criterion, input: MetricInput): MetricValu
       const planned = input.strengthSessions.length;
       if (planned === 0) return null;
       const done = input.strengthSessions.filter((s) => s.status === 'COMPLETED').length;
-      return Math.round((done / planned) * 100) / 100;
+      // Not rounded: 39/49 rounds to 0.80 and would pass a 0.80 threshold that the phase check,
+      // which compares the raw ratio, fails on the same history.
+      return done / planned;
     }
 
     case 'checkin7dAvg': {
@@ -119,14 +135,16 @@ export function readMetric(criterion: Criterion, input: MetricInput): MetricValu
     }
 
     case 'painFlagsActive':
-      return input.painFlags.filter((f) => f.status === 'ACTIVE' || f.status === 'REVIEW').length;
+      // PENDING counts too: the first report of joint pain is exactly the moment not to add
+      // intensity, and waiting for it to become ACTIVE means waiting for a second session of it.
+      return input.painFlags.filter((f) => f.status !== 'CLEARED').length;
 
     case 'painFlag': {
       // Restricted to the joints the criterion names, so a shoulder gate ignores a knee.
       const joints = criterion.joint;
       return input.painFlags.filter(
         (f) =>
-          (f.status === 'ACTIVE' || f.status === 'REVIEW' || f.status === 'PENDING') &&
+          f.status !== 'CLEARED' &&
           (joints === undefined || joints.some((j) => f.joint.startsWith(j))),
       ).length;
     }
@@ -135,7 +153,8 @@ export function readMetric(criterion: Criterion, input: MetricInput): MetricValu
       return input.assessmentCompleted ?? false;
 
     case 'phaseTransition':
-      return input.lastPhaseTransition ?? null;
+      // Not a measurement: the plan either made this transition or it did not.
+      return input.lastPhaseTransition ?? '';
 
     case 'deadHangSeconds': {
       // "≥ N seconds in `sessions` sessions": the Nth best session is what has to clear the bar.
@@ -158,14 +177,20 @@ export function readMetric(criterion: Criterion, input: MetricInput): MetricValu
             return age >= offset * 7 && age < (offset + 1) * 7;
           })
           .reduce((sum, z) => sum + z.minutes, 0);
-      const [thisWeek, lastWeek] = [week(0), week(1)];
-      if (thisWeek === 0 && lastWeek === 0) return null;
-      return Math.min(thisWeek, lastWeek);
+      // A week with no Zone 2 is zero minutes, not an unknown: "you have not built the base" is
+      // a different sentence from "we cannot tell", and only one of them is true here.
+      return Math.min(week(0), week(1));
     }
 
     case 'hrDriftPct': {
+      // Freshness belongs to the metric, not to whatever window the caller happened to query:
+      // a drift test from six months ago says nothing about today's aerobic base.
       const long = input.driftTests
-        .filter((t) => t.minutes >= (criterion.minMinutes ?? 0))
+        .filter(
+          (t) =>
+            t.minutes >= (criterion.minMinutes ?? 0) &&
+            within(t.date, input.today, DRIFT_MAX_AGE_DAYS),
+        )
         .sort((a, b) => parse(b.date) - parse(a.date));
       return long[0]?.pct ?? null;
     }
@@ -173,7 +198,8 @@ export function readMetric(criterion: Criterion, input: MetricInput): MetricValu
     case 'clinicianClearance': {
       const key = criterion.field;
       if (key === undefined) return null;
-      return key in clinical ? (clinical[key] as boolean) : null;
+      // Absent is unknown, not "no": the athlete is told to get an assessment, not that they failed.
+      return (input.clearances ?? []).includes(key) ? true : null;
     }
 
     default: {
@@ -199,14 +225,24 @@ export function evaluateCriterion(criterion: Criterion, input: MetricInput): Cri
   const expected = `${op} ${String(criterion.value)}`;
   if (actual === null) return { metric: criterion.metric, ok: null, actual, expected };
   const target = criterion.value;
-  if (target === undefined) return { metric: criterion.metric, ok: true, actual, expected };
+  // A criterion with nothing to compare against is a broken criterion, not a satisfied one:
+  // a typo in the seed must never quietly open a gate.
+  if (target === undefined)
+    return { metric: criterion.metric, ok: null, actual, expected: 'bez vrednosti' };
 
   if (typeof actual === 'number' && typeof target === 'number') {
     return { metric: criterion.metric, ok: compare(actual, op, target), actual, expected };
   }
-  const equal = String(actual) === String(target);
-  const ok = op === '!=' ? !equal : equal;
-  return { metric: criterion.metric, ok, actual, expected };
+  // Types have to match. A clinician's "true" typed into a text field is not a passed landing
+  // test, and an ordering operator on a word is a broken criterion, not a failed one.
+  if (typeof actual !== typeof target) {
+    return { metric: criterion.metric, ok: null, actual, expected };
+  }
+  if (op !== '==' && op !== '!=') {
+    return { metric: criterion.metric, ok: null, actual, expected };
+  }
+  const equal = actual === target;
+  return { metric: criterion.metric, ok: op === '!=' ? !equal : equal, actual, expected };
 }
 
 function compare(actual: number, op: CriterionOp, target: number): boolean {
@@ -242,18 +278,33 @@ export interface GateResult {
  * history says, because the calendar is a floor here even though it is never a trigger.
  */
 export function evaluateGates(gates: readonly GateSpec[], input: MetricInput): GateResult[] {
+  // A gate only ever adds intensity, and nothing that adds intensity belongs in a week where
+  // something hurts. This is deliberately blunt and applies to every gate: the criteria a plan
+  // writes are about readiness over weeks, while a red flag or a standing pain flag is about
+  // today, and a measurement taken in March must not outvote a knee that gave way last night.
+  const painful = input.painFlags.filter((f) => f.status !== 'CLEARED').map((f) => f.joint);
+  const flagged = input.redFlags.filter((f) => f.status === 'ACTIVE').map((f) => f.joint);
+  const blocked = [...new Set([...flagged, ...painful])];
+
   return gates.map((gate) => {
     const results = gate.criteria.map((c) => evaluateCriterion(c, input));
     const failed = results.filter((r) => r.ok === false);
     const unmeasured = results.filter((r) => r.ok === null);
     const tooEarly = input.weekIndex < gate.notBeforeWeek;
-    const open = !tooEarly && failed.length === 0 && unmeasured.length === 0;
+    const open =
+      !tooEarly && blocked.length === 0 && failed.length === 0 && unmeasured.length === 0;
     return {
       id: gate.id,
       open,
       failed,
       unmeasured,
-      reason: describeGate(gate, { tooEarly, failed, unmeasured, weekIndex: input.weekIndex }),
+      reason: describeGate(gate, {
+        tooEarly,
+        blocked,
+        failed,
+        unmeasured,
+        weekIndex: input.weekIndex,
+      }),
     };
   });
 }
@@ -262,6 +313,7 @@ function describeGate(
   gate: GateSpec,
   state: {
     tooEarly: boolean;
+    blocked: string[];
     failed: CriterionResult[];
     unmeasured: CriterionResult[];
     weekIndex: number;
@@ -270,13 +322,20 @@ function describeGate(
   if (state.tooEarly) {
     return `Najranije u nedelji ${gate.notBeforeWeek}; sada je ${state.weekIndex}.`;
   }
+  if (state.blocked.length > 0) {
+    return `Aktivan bol ili crvena zastavica: ${state.blocked.join(', ')}. Dok to stoji, ništa se ne otvara.`;
+  }
+  const parts: string[] = [];
   if (state.unmeasured.length > 0) {
-    return `Nije izmereno: ${state.unmeasured.map((r) => r.metric).join(', ')}. Bez toga se ne otvara.`;
+    parts.push(`nije izmereno: ${state.unmeasured.map((r) => r.metric).join(', ')}`);
   }
   if (state.failed.length > 0) {
-    return `Nedostaje: ${state.failed.map((r) => `${r.metric} ${r.expected}, sada ${String(r.actual)}`).join('; ')}.`;
+    parts.push(
+      `nedostaje: ${state.failed.map((r) => `${r.metric} ${r.expected}, sada ${String(r.actual)}`).join('; ')}`,
+    );
   }
-  return 'Svi uslovi ispunjeni.';
+  // Both lists, always: showing one at a time turns a single gate into a queue of surprises.
+  return parts.length > 0 ? `${parts.join('; ')}.` : 'Svi uslovi ispunjeni.';
 }
 
 /**
@@ -294,6 +353,12 @@ export function transitionAt(weekIndex: number): string | undefined {
 }
 
 // ------------------------------------------------- phase transitions (document 08 §3)
+
+/** What a boundary has been through: the day it was last judged and the weeks it failed in. */
+export interface PhaseAttempt {
+  checkedOn: string;
+  failedWeeks: number[];
+}
 
 export interface PhaseCheck {
   /** All four conditions hold and the phase may end. */
@@ -344,12 +409,13 @@ export function checkPhaseTransition(input: MetricInput, extensions = 0): PhaseC
   const added = input.flagsNow.filter((f) => !before.has(f));
   if (added.length > 0) failed.push(`novi flag: ${added.join(', ')}`);
 
-  const activePain = input.painFlags.filter((f) => f.status === 'ACTIVE' || f.status === 'REVIEW');
+  // Same rule as `painFlagsActive`: a first report is exactly the moment not to add a phase.
+  const activePain = input.painFlags.filter((f) => f.status !== 'CLEARED');
   if (activePain.length > 0) {
     failed.push(`aktivan bol: ${activePain.map((f) => f.joint).join(', ')}`);
   }
   const recentRedFlag = input.redFlags.filter(
-    (f) => f.status === 'ACTIVE' || within(f.setAt, input.today, PHASE_RED_FLAG_DAYS),
+    (f) => f.status === 'ACTIVE' || withinInclusive(f.setAt, input.today, PHASE_RED_FLAG_DAYS),
   );
   if (recentRedFlag.length > 0) {
     failed.push(`crvena zastavica: ${recentRedFlag.map((f) => f.joint).join(', ')}`);

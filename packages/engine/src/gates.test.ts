@@ -91,8 +91,8 @@ describe('registar metrika (dokument 15 §9.4)', () => {
     };
     expect(readMetric({ metric: 'painFlag', joint: ['shoulder', 'elbow'] }, input)).toBe(1);
     expect(readMetric({ metric: 'painFlag', joint: ['hip'] }, input)).toBe(0);
-    // painFlagsActive broji sve zglobove, ali samo aktivne
-    expect(readMetric({ metric: 'painFlagsActive' }, input)).toBe(1);
+    // painFlagsActive broji sve zglobove kojima oznaka stoji, uključujući tek prijavljene
+    expect(readMetric({ metric: 'painFlagsActive' }, input)).toBe(2);
   });
 
   it('deadHangSeconds traži da vrednost izdrži u traženom broju sesija', () => {
@@ -116,7 +116,8 @@ describe('registar metrika (dokument 15 §9.4)', () => {
     expect(
       readMetric({ metric: 'zone2MinutesLast2Weeks' }, { ...base, zone2: zone2Weeks(160, 155) }),
     ).toBe(155);
-    expect(readMetric({ metric: 'zone2MinutesLast2Weeks' }, base)).toBeNull();
+    // nedelja bez ijedne sesije je nula minuta, a ne nepoznata veličina
+    expect(readMetric({ metric: 'zone2MinutesLast2Weeks' }, base)).toBe(0);
   });
 
   it('hrDriftPct uzima najskoriji test koji je dovoljno dugačak', () => {
@@ -133,9 +134,16 @@ describe('registar metrika (dokument 15 §9.4)', () => {
 
   it('clinicianClearance traži ime saglasnosti i vraća null dok nije upisana', () => {
     expect(readMetric({ metric: 'clinicianClearance', field: 'jumping' }, base)).toBeNull();
-    const input = { ...base, clinical: { jumping: true } };
+    const input = { ...base, clearances: ['jumping'] };
     expect(readMetric({ metric: 'clinicianClearance', field: 'jumping' }, input)).toBe(true);
     expect(readMetric({ metric: 'clinicianClearance' }, input)).toBeNull();
+    // merenje istog imena nije saglasnost
+    expect(
+      readMetric(
+        { metric: 'clinicianClearance', field: 'jumping' },
+        { ...base, clinical: { jumping: true } },
+      ),
+    ).toBeNull();
   });
 });
 
@@ -203,7 +211,7 @@ describe('gate za VO2max intervale (dokument 08 §4.2)', () => {
     })[0];
     expect(shortTest?.open).toBe(false);
     expect(shortTest?.unmeasured.map((r) => r.metric)).toEqual(['hrDriftPct']);
-    expect(shortTest?.reason).toContain('Nije izmereno');
+    expect(shortTest?.reason).toContain('nije izmereno');
   });
 
   it('pre najranije nedelje je zatvoren i kad su svi uslovi ispunjeni', () => {
@@ -221,7 +229,7 @@ describe('gate za skok ostaje zatvoren bez kliničke potvrde (dokument 08 §4.3)
     expect(result?.open).toBe(false);
     // ništa od toga nije izmereno, pa gate ne zna da odgovori sa „ne", nego sa „ne znam"
     expect(result?.unmeasured).toHaveLength(6);
-    expect(result?.reason).toContain('Nije izmereno');
+    expect(result?.reason).toContain('nije izmereno');
   });
 
   it('i sa svim merenjima iz sale ostaje zatvoren dok saglasnost nije upisana', () => {
@@ -240,10 +248,7 @@ describe('gate za skok ostaje zatvoren bez kliničke potvrde (dokument 08 §4.3)
     expect(result?.open).toBe(false);
     expect(result?.unmeasured.map((r) => r.metric)).toEqual(['clinicianClearance']);
 
-    const cleared = evaluateGates([gate], {
-      ...measured,
-      clinical: { ...measured.clinical, jumping: true },
-    })[0];
+    const cleared = evaluateGates([gate], { ...measured, clearances: ['jumping'] })[0];
     expect(cleared?.open).toBe(true);
   });
 });
@@ -337,5 +342,131 @@ describe('prelazak faze (dokument 08 §3)', () => {
     expect(checkPhaseTransition(failing, 0).action).toBe('EXTEND');
     expect(checkPhaseTransition(failing, 1).action).toBe('EXTEND');
     expect(checkPhaseTransition(failing, 2).action).toBe('REASSESS');
+  });
+});
+
+describe('nalazi iz recenzije: tiho propuštanje (dokument 08 §4)', () => {
+  it('kriterijum bez vrednosti ne prolazi, nego se javlja kao neispravan', () => {
+    // tipfeler u seedu („values" umesto „value") ne sme da otvori gate
+    const result = evaluateCriterion({ metric: 'weekIndex', op: '>=' }, { ...base, weekIndex: 9 });
+    expect(result.ok).toBeNull();
+    expect(result.expected).toContain('bez vrednosti');
+  });
+
+  it('tekst ne može da glumi logičku vrednost', () => {
+    const asText = { ...base, clinical: { bilateralLandingPainFree: 'true' } };
+    expect(
+      evaluateCriterion({ metric: 'bilateralLandingPainFree', op: '==', value: true }, asText).ok,
+    ).toBeNull();
+    const asBoolean = { ...base, clinical: { bilateralLandingPainFree: true } };
+    expect(
+      evaluateCriterion({ metric: 'bilateralLandingPainFree', op: '==', value: true }, asBoolean)
+        .ok,
+    ).toBe(true);
+  });
+
+  it('poredbeni operator nad tekstom je neispravan kriterijum, ne pad', () => {
+    const input = { ...base, clinical: { singleLegSquatControl: 'PASS' } };
+    expect(
+      evaluateCriterion({ metric: 'singleLegSquatControl', op: '>=', value: 'PASS' }, input).ok,
+    ).toBeNull();
+  });
+
+  it('saglasnost se ne može upisati kao merenje', () => {
+    const asMeasure = { ...base, clinical: { jumping: true } };
+    expect(
+      evaluateCriterion(
+        { metric: 'clinicianClearance', field: 'jumping', op: '==', value: true },
+        asMeasure,
+      ).ok,
+    ).toBeNull();
+    const asClearance = { ...base, clearances: ['jumping'] };
+    expect(
+      evaluateCriterion(
+        { metric: 'clinicianClearance', field: 'jumping', op: '==', value: true },
+        asClearance,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('completion se ne zaokružuje, pa 79,6% ne prolazi prag od 80%', () => {
+    const sessions = Array.from({ length: 49 }, (_, i) => ({
+      date: '2026-11-01',
+      status: i < 39 ? 'COMPLETED' : 'ABANDONED',
+    }));
+    const input = { ...base, strengthSessions: sessions };
+    expect(evaluateCriterion({ metric: 'completion', op: '>=', value: 0.8 }, input).ok).toBe(false);
+    expect(checkPhaseTransition(input).failed.join(' ')).toContain('completion');
+  });
+
+  it('tek prijavljen bol se broji isto kao potvrđen', () => {
+    const input = { ...base, painFlags: [{ joint: 'knee_l', status: 'PENDING' }] };
+    expect(readMetric({ metric: 'painFlagsActive' }, input)).toBe(1);
+    expect(
+      checkPhaseTransition({
+        ...input,
+        strengthSessions: [{ date: '2026-11-01', status: 'COMPLETED' }],
+        checkIns: [
+          { date: '2026-11-09', score: 20 },
+          { date: '2026-11-08', score: 20 },
+          { date: '2026-11-07', score: 20 },
+        ],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('crvena zastavica blokira i tačno četrnaestog dana', () => {
+    const healthy = {
+      ...base,
+      strengthSessions: [{ date: '2026-11-01', status: 'COMPLETED' }],
+      checkIns: [
+        { date: '2026-11-09', score: 20 },
+        { date: '2026-11-08', score: 20 },
+        { date: '2026-11-07', score: 20 },
+      ],
+    };
+    const day14 = {
+      ...healthy,
+      redFlags: [{ joint: 'knee_l', setAt: '2026-10-26', status: 'CLEARED' }],
+    };
+    expect(checkPhaseTransition(day14).ok).toBe(false);
+    const day15 = {
+      ...healthy,
+      redFlags: [{ joint: 'knee_l', setAt: '2026-10-25', status: 'CLEARED' }],
+    };
+    expect(checkPhaseTransition(day15).ok).toBe(true);
+  });
+
+  it('star drift test ne otvara gate', () => {
+    const fresh = { ...base, driftTests: [{ date: '2026-11-08', pct: 3, minutes: 45 }] };
+    expect(readMetric({ metric: 'hrDriftPct', minMinutes: 45 }, fresh)).toBe(3);
+    const stale = { ...base, driftTests: [{ date: '2026-08-01', pct: 3, minutes: 45 }] };
+    expect(readMetric({ metric: 'hrDriftPct', minMinutes: 45 }, stale)).toBeNull();
+  });
+
+  it('nedelja bez Zone 2 je nula minuta, ne nepoznato', () => {
+    expect(readMetric({ metric: 'zone2MinutesLast2Weeks' }, base)).toBe(0);
+  });
+
+  it('bol ili crvena zastavica zatvaraju svaki gate, ma šta kriterijumi govorili', () => {
+    const ready: MetricInput = {
+      ...base,
+      weekIndex: 9,
+      zone2: zone2Weeks(165, 155),
+      driftTests: [{ date: '2026-11-08', pct: 4.2, minutes: 45 }],
+    };
+    expect(evaluateGates([gateOf('vo2_intervals')], ready)[0]?.open).toBe(true);
+
+    const hurting = { ...ready, painFlags: [{ joint: 'knee_l', status: 'PENDING' }] };
+    const blocked = evaluateGates([gateOf('vo2_intervals')], hurting)[0];
+    expect(blocked?.open).toBe(false);
+    expect(blocked?.reason).toContain('knee_l');
+  });
+
+  it('poruka kaže i šta nedostaje i šta je palo, ne jedno po jedno', () => {
+    const partial: MetricInput = { ...base, weekIndex: 9, zone2: zone2Weeks(100, 90) };
+    const result = evaluateGates([gateOf('vo2_intervals')], partial)[0];
+    expect(result?.reason).toContain('nije izmereno');
+    expect(result?.reason).toContain('nedostaje');
   });
 });
