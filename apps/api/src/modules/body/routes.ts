@@ -15,6 +15,8 @@ const BodyLogResponse = z.object({
 });
 
 const Direction = z.enum(['STABLE', 'UP_SLIGHT', 'DOWN_SLIGHT', 'UP_CLEAR', 'DOWN_CLEAR']);
+/** Dokument 14 §3.2 struku daje samo smer; jačinu ne, jer je šum jednog merenja oko 1 cm. */
+const WaistDirection = z.enum(['STABLE', 'UP', 'DOWN']);
 
 const SummaryResponse = z.object({
   weight: z.object({
@@ -27,9 +29,12 @@ const SummaryResponse = z.object({
     direction28: Direction.nullable(),
   }),
   waist: z.object({
-    latest: z.number().nullable(),
+    /** Najnovije merenje unutar četvoronedeljnog prozora, sa danom kad je uzeto. */
+    latest: z.object({ cm: z.number(), on: z.iso.date() }).nullable(),
     delta4w: z.number().nullable(),
-    direction: Direction.nullable(),
+    /** Razmak između dva merenja iz kojih je razlika uzeta. */
+    spanDays: z.number().int().nullable(),
+    direction: WaistDirection.nullable(),
   }),
   /** Dva trenda jedan pored drugog, bez zaključka o kompoziciji (dokument 14 §3.2). */
   note: z.string(),
@@ -49,9 +54,10 @@ export async function bodyRoutes(app: FastifyInstance, service: BodyService): Pr
           .object({
             /** Podrazumevano danas u vremenskoj zoni atlete. */
             measuredOn: z.iso.date().optional(),
-            weightKg: z.number().min(20).max(400).optional(),
-            waistCm: z.number().min(30).max(250).optional(),
-            note: z.string().max(500).optional(),
+            /** Izostavljeno polje ostavlja ono što je dan već nosio; eksplicitan null ga briše. */
+            weightKg: z.number().min(20).max(400).nullable().optional(),
+            waistCm: z.number().min(30).max(250).nullable().optional(),
+            note: z.string().max(500).nullable().optional(),
           })
           .refine((b) => b.weightKg !== undefined || b.waistCm !== undefined, {
             message: 'unesi bar jedno: weightKg ili waistCm',

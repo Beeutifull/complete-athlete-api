@@ -13,6 +13,8 @@ import { buildApp } from '../../app.js';
 import { createDb, type DbHandle } from '../../db/client.js';
 import { runMigrations } from '../../db/migrate.js';
 import { loadSeed } from '../../db/seed-load.js';
+import { drizzleProgramRepo } from '../programs/repo.js';
+import { programService } from '../programs/service.js';
 
 let container: StartedPostgreSqlContainer;
 let handle: DbHandle;
@@ -79,12 +81,30 @@ describe('POST /athletes/:id/body-logs', () => {
     expect(history.json().entries[0].weightKg).toBe(100.6);
   });
 
+  it('unos samo mase uveče ne briše struk izmeren tog jutra', async () => {
+    await log('2026-08-10', { weightKg: 100, waistCm: 95.5 });
+    const evening = await log('2026-08-10', { weightKg: 99.8 });
+    expect(evening.statusCode).toBe(201);
+    expect(evening.json()).toMatchObject({ weightKg: 99.8, waistCm: 95.5 });
+  });
+
+  it('eksplicitan null briše vrednost, ali ne sme da obriše obe', async () => {
+    await log('2026-08-11', { weightKg: 100, waistCm: 95 });
+    const cleared = await log('2026-08-11', { waistCm: null });
+    expect(cleared.json()).toMatchObject({ weightKg: 100, waistCm: null });
+    const both = await log('2026-08-11', { weightKg: null, waistCm: null });
+    expect(both.statusCode).toBe(400);
+    // brisanje na danu bez merenja nema šta da obriše
+    const nothing = await log('2026-08-12', { waistCm: null });
+    expect(nothing.statusCode).toBe(404);
+  });
+
   it('odbija merenje u budućnosti', async () => {
     const future = await log('2099-01-01', { weightKg: 100 });
     expect(future.statusCode).toBe(400);
   });
 
-  it('tuđi atleta nije dostupan', async () => {
+  it('tuđi atleta nije dostupan ni za upis ni za čitanje', async () => {
     const other = await app.inject({
       method: 'POST',
       url: '/auth/register',
@@ -97,6 +117,24 @@ describe('POST /athletes/:id/body-logs', () => {
       payload: { weightKg: 100 },
     });
     expect(res.statusCode).toBe(403);
+
+    const read = await app.inject({
+      method: 'GET',
+      url: `/athletes/${athleteId}/body-logs`,
+      headers: { authorization: `Bearer ${other.json().accessToken}` },
+    });
+    expect(read.statusCode).toBe(403);
+
+    const anonymous = await app.inject({
+      method: 'GET',
+      url: `/athletes/${athleteId}/body-logs`,
+    });
+    expect(anonymous.statusCode).toBe(401);
+  });
+
+  it('opseg u kome je from posle to je greška', async () => {
+    const res = await get(`/athletes/${athleteId}/body-logs?from=2026-09-05&to=2026-09-01`);
+    expect(res.statusCode).toBe(400);
   });
 });
 
@@ -151,16 +189,35 @@ describe('GET /athletes/:id/body-logs — prosek i trendovi (dokument 14 §2, §
   });
 
   it('struk dobija smer tek na dva centimetra u četiri nedelje', async () => {
+    await log('2026-08-20', { waistCm: 96 });
     await log('2026-09-11', { weightKg: 98.6, waistCm: 94 });
     const summary = (await get(`/athletes/${athleteId}/body-logs?to=2026-09-11`)).json().summary;
-    expect(summary.waist.latest).toBe(94);
+    expect(summary.waist.latest).toEqual({ cm: 94, on: '2026-09-11' });
+    // merenja su 22 dana razmaknuta: dovoljno da razlika bude četvoronedeljni trend
+    expect(summary.waist.spanDays).toBe(22);
     expect(summary.waist.delta4w).toBe(-2);
-    expect(summary.waist.direction).toBe('DOWN_SLIGHT');
+    expect(summary.waist.direction).toBe('DOWN');
     expect(summary.note).toContain('struk u padu');
   });
 });
 
 describe('GET /programs', () => {
+  it('lista ne čita telo šablona iz baze', async () => {
+    // projekcija je u SQL-u: `find`, jedini put do `body`, ne sme da se pozove za listu
+    const calls: string[] = [];
+    const repo = drizzleProgramRepo(handle.db);
+    const spied = {
+      headers: repo.headers.bind(repo),
+      find: async (id: string, version?: string) => {
+        calls.push(`find:${id}`);
+        return repo.find(id, version);
+      },
+    };
+    const list = await programService(spied).list();
+    expect(list).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
   it('lista nosi zaglavlje plana bez sesija, da odgovor ostane mali', async () => {
     const res = await get('/programs');
     expect(res.statusCode).toBe(200);

@@ -85,9 +85,9 @@ describe('smer trenda je opis, ne ocena (dokument 14 §2.3)', () => {
 describe('struk na četiri nedelje (dokument 14 §3.2)', () => {
   const waist = (date: string, waistCm: number): BodyEntry => ({ date, waistCm });
 
-  it('jedno merenje daje broj, ali ne i trend', () => {
+  it('jedno merenje daje broj i dan, ali ne i trend', () => {
     const trend = waistTrend([waist('2026-10-17', 96)], '2026-10-17');
-    expect(trend.latest).toBe(96);
+    expect(trend.latest).toEqual({ cm: 96, on: '2026-10-17' });
     expect(trend.delta4w).toBeNull();
     expect(trend.direction).toBeNull();
   });
@@ -98,19 +98,48 @@ describe('struk na četiri nedelje (dokument 14 §3.2)', () => {
     expect(trend.direction).toBe('STABLE');
   });
 
-  it('dva centimetra na četiri nedelje su smer', () => {
-    const trend = waistTrend([waist('2026-09-26', 96), waist('2026-10-17', 94)], '2026-10-17');
-    expect(trend.delta4w).toBe(-2);
-    expect(trend.direction).toBe('DOWN_SLIGHT');
+  it('1,9 cm je i dalje ispod praga, 2 cm nije', () => {
+    const under = waistTrend([waist('2026-09-26', 96), waist('2026-10-17', 94.1)], '2026-10-17');
+    expect(under.direction).toBe('STABLE');
+    const over = waistTrend([waist('2026-09-26', 96), waist('2026-10-17', 94)], '2026-10-17');
+    expect(over.direction).toBe('DOWN');
   });
 
-  it('manja promena održana dve uzastopne nedelje takođe je smer', () => {
+  it('dva merenja dan za danom nisu četvoronedeljni trend', () => {
+    const trend = waistTrend([waist('2026-10-16', 96), waist('2026-10-17', 94)], '2026-10-17');
+    expect(trend.spanDays).toBe(1);
+    expect(trend.delta4w).toBeNull();
+    expect(trend.direction).toBeNull();
+  });
+
+  it('manja promena održana dve uzastopne nedelje je smer', () => {
     const trend = waistTrend(
       [waist('2026-10-03', 96), waist('2026-10-10', 95.5), waist('2026-10-17', 95)],
       '2026-10-17',
     );
     expect(trend.delta4w).toBe(-1);
-    expect(trend.direction).toBe('DOWN_SLIGHT');
+    expect(trend.spanDays).toBe(14);
+    expect(trend.direction).toBe('DOWN');
+  });
+
+  it('tri merenja u tri dana nisu tri nedelje', () => {
+    const trend = waistTrend(
+      [
+        waist('2026-09-26', 96),
+        waist('2026-10-15', 95.9),
+        waist('2026-10-16', 95.5),
+        waist('2026-10-17', 95),
+      ],
+      '2026-10-17',
+    );
+    // ukupno −1 cm, ali međukoraci su iz istog jutra: to nije „održano dve nedelje"
+    expect(trend.direction).toBe('STABLE');
+  });
+
+  it('merenje starije od prozora se ne prikazuje kao trenutno', () => {
+    const trend = waistTrend([waist('2025-10-17', 110), waist('2026-10-17', 95)], '2026-10-17');
+    expect(trend.latest).toEqual({ cm: 95, on: '2026-10-17' });
+    expect(trend.delta4w).toBeNull();
   });
 });
 
@@ -138,6 +167,22 @@ describe('opis dva trenda jedan pored drugog (dokument 14 §3.2, §9)', () => {
 });
 
 describe('relativna snaga (dokument 14 §7)', () => {
+  it('prosek ne gubi stotinke koje baza čuva', () => {
+    const entries = days('2026-10-17', [100.05, 100.05, 100.04, 100.04]);
+    expect(weightAverage(entries, '2026-10-17').average).toBe(100);
+  });
+
+  it('isti dan upisan dvaput ulazi u prosek jednom', () => {
+    const entries = [
+      { date: '2026-10-17', weightKg: 90 },
+      { date: '2026-10-17', weightKg: 100 },
+      { date: '2026-10-16', weightKg: 100 },
+      { date: '2026-10-15', weightKg: 100 },
+      { date: '2026-10-14', weightKg: 100 },
+    ];
+    expect(weightAverage(entries, '2026-10-17')).toMatchObject({ average: 100, entries: 4 });
+  });
+
   it('deli e1RM prosekom mase', () => {
     expect(relativeStrength(103, 100.4)).toBe(1.03);
   });

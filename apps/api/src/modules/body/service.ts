@@ -6,9 +6,10 @@ import type { BodyLogRow, BodyRepo } from './repo.js';
 
 export interface BodyLogInput {
   measuredOn?: string | undefined;
-  weightKg?: number | undefined;
-  waistCm?: number | undefined;
-  note?: string | undefined;
+  /** Absent leaves what the day already held; explicit null clears it. */
+  weightKg?: number | null | undefined;
+  waistCm?: number | null | undefined;
+  note?: string | null | undefined;
 }
 
 export interface BodyHistory {
@@ -28,9 +29,20 @@ export function bodyService(repo: BodyRepo, access: AthleteService) {
       if (input.weightKg === undefined && input.waistCm === undefined) {
         throw new AppError(400, 'VALIDATION', 'unesi bar jedno: weightKg ili waistCm');
       }
-      const measuredOn = input.measuredOn ?? todayIn(athlete.timezone);
-      if (measuredOn > todayIn(athlete.timezone)) {
+      const onlyClearing = (input.weightKg ?? null) === null && (input.waistCm ?? null) === null;
+      if (input.weightKg === null && input.waistCm === null) {
+        throw new AppError(400, 'VALIDATION', 'merenje ne može da ostane bez ijedne vrednosti');
+      }
+      const today = todayIn(athlete.timezone);
+      const measuredOn = input.measuredOn ?? today;
+      if (measuredOn > today) {
         throw new AppError(400, 'VALIDATION', 'merenje ne može da bude u budućnosti');
+      }
+      if (onlyClearing) {
+        const existing = await repo.between(athleteId, measuredOn, measuredOn);
+        if (existing.length === 0) {
+          throw new AppError(404, 'NOT_FOUND', `nema merenja za ${measuredOn} koje bi se brisalo`);
+        }
       }
       return repo.upsert({
         athleteId,
@@ -52,8 +64,11 @@ export function bodyService(repo: BodyRepo, access: AthleteService) {
       range: { from?: string | undefined; to?: string | undefined },
     ): Promise<BodyHistory> {
       const athlete = await access.assertAccess(userId, athleteId);
-      const to = range.to ?? todayIn(athlete.timezone);
+      const today = todayIn(athlete.timezone);
+      // A window that ends in the future is an empty window; clamp instead of returning nothing.
+      const to = range.to !== undefined && range.to < today ? range.to : today;
       const from = range.from ?? shift(to, -SUMMARY_WINDOW_DAYS);
+      if (from > to) throw new AppError(400, 'VALIDATION', 'from mora da bude pre to');
       const summaryFrom = shift(to, -SUMMARY_WINDOW_DAYS);
       const entries = await repo.between(athleteId, from < summaryFrom ? from : summaryFrom, to);
       return {

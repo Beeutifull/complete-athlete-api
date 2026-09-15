@@ -5,19 +5,25 @@
  */
 
 export interface BodyEntry {
-  /** ISO date of the measurement. */
+  /** ISO date of the measurement; a full timestamp is accepted and truncated to its day. */
   date: string;
   weightKg?: number | null | undefined;
   waistCm?: number | null | undefined;
 }
 
-/** Direction words the app is allowed to use (document 14 §2.3): description, never a verdict. */
+/** How weight moved (document 14 §2.3): description, never a verdict. */
 export type TrendDirection = 'STABLE' | 'UP_SLIGHT' | 'DOWN_SLIGHT' | 'UP_CLEAR' | 'DOWN_CLEAR';
+/**
+ * How the waist moved. Document 14 §3.2 gives the waist a direction only, with no strong tier:
+ * a single measurement carries about a centimetre of noise, so grading its size would be false
+ * precision.
+ */
+export type WaistDirection = 'STABLE' | 'UP' | 'DOWN';
 
 export interface WeightTrend {
   /** Seven-day rolling average; null while the window holds fewer than four entries. */
   average: number | null;
-  /** Entries the average was built from. */
+  /** Days the average was built from. */
   entries: number;
   /** Change against the average of fourteen and twenty-eight days ago (document 14 §2.3). */
   delta14: number | null;
@@ -27,10 +33,13 @@ export interface WeightTrend {
 }
 
 export interface WaistTrend {
-  latest: number | null;
-  /** Change over four weeks, when at least two entries fall in that span (document 14 §3.2). */
+  /** Most recent measurement **inside the four-week window**, with the day it was taken. */
+  latest: { cm: number; on: string } | null;
+  /** Change across the window; null until two measurements sit far enough apart to mean it. */
   delta4w: number | null;
-  direction: TrendDirection | null;
+  /** Days between the two measurements the delta was taken from. */
+  spanDays: number | null;
+  direction: WaistDirection | null;
 }
 
 export interface BodySummary {
@@ -46,18 +55,38 @@ export const WEIGHT_WINDOW_DAYS = 7;
 /** Thresholds for a ~100 kg athlete (document 14 §2.3, open question 1). */
 export const WEIGHT_STABLE_KG = 0.5;
 export const WEIGHT_CLEAR_KG = 1.5;
+/** Four weeks, counted the same way as the weight window: today and the days before it. */
+export const WAIST_WINDOW_DAYS = 28;
+/**
+ * A delta across less than this is not a four-week trend. The protocol measures the waist weekly
+ * (document 14 §3.1), so two readings a day apart describe one morning, not a month.
+ */
+export const WAIST_MIN_SPAN_DAYS = 14;
 /** A single waist measurement carries about a centimetre of noise (document 14 §3.2). */
 export const WAIST_NOISE_CM = 1;
 export const WAIST_CLEAR_CM = 2;
+/** Consecutive readings must be at least this far apart to count as separate weeks. */
+export const WAIST_WEEK_GAP_DAYS = 5;
 
 const dayMs = 86_400_000;
-const parse = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+const day = (iso: string) => iso.slice(0, 10);
+const parse = (iso: string) => Date.parse(`${day(iso)}T00:00:00Z`);
 const shift = (iso: string, days: number) =>
   new Date(parse(iso) + days * dayMs).toISOString().slice(0, 10);
+const isDate = (iso: string) => Number.isFinite(parse(iso));
+
+/**
+ * Rounds to one decimal without the binary artefact: 99.15 × 10 lands just under the half in
+ * floating point and would round down, which would make a body-weight average depend on the
+ * order its parts were added.
+ */
+export function round1(value: number): number {
+  return Math.round(Number((value * 10).toPrecision(15))) / 10;
+}
 
 /**
  * Seven-day rolling average of body weight ending on `on` (document 14 §2.2). Missing days are
- * never interpolated: the average works with what exists, and below four entries it is null,
+ * never interpolated: the average works with what exists, and below four days it is null,
  * because a number built from two mornings would be read as if it meant something.
  */
 export function weightAverage(
@@ -65,16 +94,21 @@ export function weightAverage(
   on: string,
   windowDays = WEIGHT_WINDOW_DAYS,
 ): { average: number | null; entries: number } {
+  if (!isDate(on)) return { average: null, entries: 0 };
   const from = parse(shift(on, -(windowDays - 1)));
   const to = parse(on);
-  const values = entries
-    .filter((e) => typeof e.weightKg === 'number' && parse(e.date) >= from && parse(e.date) <= to)
-    .map((e) => e.weightKg as number);
+  // One value per day: the database enforces it, but the engine is a library and cannot assume so.
+  const perDay = new Map<string, number>();
+  for (const entry of entries) {
+    if (typeof entry.weightKg !== 'number' || !isDate(entry.date)) continue;
+    const at = parse(entry.date);
+    if (at < from || at > to) continue;
+    perDay.set(day(entry.date), entry.weightKg);
+  }
+  const values = [...perDay.values()];
   if (values.length < WEIGHT_MIN_ENTRIES) return { average: null, entries: values.length };
-  // Summed in tenths, which the protocol already records in: adding 99.15 in binary lands just
-  // under the half and rounds the wrong way, and a body-weight average must not wobble like that.
-  const tenths = values.reduce((sum, kg) => sum + Math.round(kg * 10), 0);
-  return { average: Math.round(tenths / values.length) / 10, entries: values.length };
+  const sum = values.reduce((a, b) => a + b, 0);
+  return { average: round1(sum / values.length), entries: values.length };
 }
 
 /** Document 14 §2.3: under 0.5 kg is stable, up to 1.5 kg is a slight trend, above it a clear one. */
@@ -90,7 +124,7 @@ export function weightTrend(entries: readonly BodyEntry[], on: string): WeightTr
   const two = weightAverage(entries, shift(on, -14));
   const four = weightAverage(entries, shift(on, -28));
   const delta = (past: number | null) =>
-    today.average === null || past === null ? null : Math.round((today.average - past) * 10) / 10;
+    today.average === null || past === null ? null : round1(today.average - past);
   const delta14 = delta(two.average);
   const delta28 = delta(four.average);
   return {
@@ -104,35 +138,67 @@ export function weightTrend(entries: readonly BodyEntry[], on: string): WeightTr
 }
 
 /**
- * Waist over four weeks (document 14 §3.2). One centimetre is inside the noise of a single
- * measurement, so it is only called a direction at two centimetres, or when a smaller change
- * held across two consecutive readings.
+ * Waist across four weeks (document 14 §3.2). One centimetre sits inside the noise of a single
+ * measurement, so a direction needs either two centimetres, or a smaller change that held across
+ * two separate weekly readings. Readings closer together than that describe one morning.
  */
 export function waistTrend(entries: readonly BodyEntry[], on: string): WaistTrend {
-  const measured = entries
-    .filter((e) => typeof e.waistCm === 'number' && parse(e.date) <= parse(on))
-    .slice()
+  if (!isDate(on)) return { latest: null, delta4w: null, spanDays: null, direction: null };
+  const from = parse(shift(on, -(WAIST_WINDOW_DAYS - 1)));
+  const to = parse(on);
+  const perDay = new Map<string, number>();
+  for (const entry of entries) {
+    if (typeof entry.waistCm !== 'number' || !isDate(entry.date)) continue;
+    const at = parse(entry.date);
+    if (at < from || at > to) continue;
+    perDay.set(day(entry.date), entry.waistCm);
+  }
+  const measured = [...perDay.entries()]
+    .map(([date, cm]) => ({ date, cm }))
     .sort((a, b) => parse(a.date) - parse(b.date));
-  const latest = measured.at(-1);
-  if (!latest) return { latest: null, delta4w: null, direction: null };
 
-  const from = parse(shift(on, -28));
-  const inWindow = measured.filter((e) => parse(e.date) >= from);
-  if (inWindow.length < 2)
-    return { latest: latest.waistCm as number, delta4w: null, direction: null };
+  const newest = measured.at(-1);
+  if (!newest) return { latest: null, delta4w: null, spanDays: null, direction: null };
+  const latest = { cm: newest.cm, on: newest.date };
+  const oldest = measured[0];
+  if (measured.length < 2 || !oldest)
+    return { latest, delta4w: null, spanDays: null, direction: null };
 
-  const first = inWindow[0] as BodyEntry;
-  const delta =
-    (Math.round((latest.waistCm as number) * 10) - Math.round((first.waistCm as number) * 10)) / 10;
+  const spanDays = Math.round((parse(newest.date) - parse(oldest.date)) / dayMs);
+  if (spanDays < WAIST_MIN_SPAN_DAYS) {
+    return { latest, delta4w: null, spanDays, direction: null };
+  }
+  const delta = round1(newest.cm - oldest.cm);
   const size = Math.abs(delta);
-  const heldTwice =
-    inWindow.length >= 3 &&
-    size >= WAIST_NOISE_CM &&
-    Math.sign((inWindow.at(-2)?.waistCm as number) - (first.waistCm as number)) ===
-      Math.sign(delta);
-  const direction: TrendDirection =
-    size >= WAIST_CLEAR_CM || heldTwice ? (delta > 0 ? 'UP_SLIGHT' : 'DOWN_SLIGHT') : 'STABLE';
-  return { latest: latest.waistCm as number, delta4w: delta, direction };
+  const direction: WaistDirection =
+    size >= WAIST_CLEAR_CM || heldAcrossTwoWeeks(measured, delta)
+      ? delta > 0
+        ? 'UP'
+        : 'DOWN'
+      : 'STABLE';
+  return { latest, delta4w: delta, spanDays, direction };
+}
+
+/**
+ * "At least a centimetre held across two consecutive weekly readings" (document 14 §3.2). Both
+ * steps must move the same way and the readings must be a week apart; three measurements taken
+ * on three consecutive days are one reading, not three.
+ */
+function heldAcrossTwoWeeks(
+  measured: readonly { date: string; cm: number }[],
+  delta: number,
+): boolean {
+  if (measured.length < 3 || Math.abs(delta) < WAIST_NOISE_CM) return false;
+  const last = measured.at(-1) as { date: string; cm: number };
+  const middle = measured.at(-2) as { date: string; cm: number };
+  const before = measured.at(-3) as { date: string; cm: number };
+  const gaps = [
+    (parse(last.date) - parse(middle.date)) / dayMs,
+    (parse(middle.date) - parse(before.date)) / dayMs,
+  ];
+  if (gaps.some((gap) => gap < WAIST_WEEK_GAP_DAYS)) return false;
+  const steps = [last.cm - middle.cm, middle.cm - before.cm];
+  return steps.every((step) => Math.sign(step) === Math.sign(delta));
 }
 
 /**
@@ -149,22 +215,26 @@ function describe(weight: WeightTrend, waist: WaistTrend): string {
   if (weight.average === null) {
     return `Nedovoljno merenja za prosek: treba ${WEIGHT_MIN_ENTRIES} u sedam dana, ima ${weight.entries}.`;
   }
+  // The longer window is the better evidence, but a four-week trend takes four weeks to exist;
+  // until then the two-week one is what the athlete has, and saying nothing would be a lie.
+  const direction = weight.direction28 ?? weight.direction14;
+  const over = weight.direction28 !== null ? '28 dana' : '14 dana';
   const mass =
-    weight.direction28 === null
+    direction === null
       ? `Prosek mase ${weight.average} kg; za trend treba još merenja.`
-      : weight.direction28 === 'STABLE'
-        ? `Masa stabilna na ${weight.average} kg.`
-        : weight.direction28.startsWith('DOWN')
-          ? `Masa u padu, prosek ${weight.average} kg.`
-          : `Masa u rastu, prosek ${weight.average} kg.`;
+      : direction === 'STABLE'
+        ? `Masa stabilna na ${weight.average} kg (${over}).`
+        : direction.startsWith('DOWN')
+          ? `Masa u padu, prosek ${weight.average} kg (${over}).`
+          : `Masa u rastu, prosek ${weight.average} kg (${over}).`;
   if (waist.direction === null) return mass;
   const belly =
     waist.direction === 'STABLE'
       ? 'struk stabilan'
-      : waist.direction.startsWith('DOWN')
+      : waist.direction === 'DOWN'
         ? 'struk u padu'
         : 'struk u rastu';
-  return `${mass} Uz to, ${belly} (${waist.latest} cm).`;
+  return `${mass} Uz to, ${belly} (${waist.latest?.cm} cm).`;
 }
 
 /**
