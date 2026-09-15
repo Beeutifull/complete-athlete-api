@@ -265,6 +265,8 @@ function compare(actual: number, op: CriterionOp, target: number): boolean {
 export interface GateResult {
   id: string;
   open: boolean;
+  /** Every criterion in the order the plan wrote it, measured or not. */
+  criteria: CriterionResult[];
   /** Criteria the history answered with "no". */
   failed: CriterionResult[];
   /** Criteria nobody has measured yet; these need a clinician or a test, not more training. */
@@ -296,6 +298,7 @@ export function evaluateGates(gates: readonly GateSpec[], input: MetricInput): G
     return {
       id: gate.id,
       open,
+      criteria: results,
       failed,
       unmeasured,
       reason: describeGate(gate, {
@@ -446,4 +449,123 @@ export function checkPhaseTransition(input: MetricInput, extensions = 0): PhaseC
     action: 'EXTEND',
     reason: `Ponavljamo poslednju nedelju faze, bez planiranog skoka: ${failed.join('; ')}.`,
   };
+}
+
+// ------------------------------------------------- repeated weeks (document 08 §3)
+
+/**
+ * Calendar weeks that repeated a plan week. A failed check at the start of calendar week 3 means
+ * week 3 runs plan week 2 again, so the failure is recorded under the calendar week it cost.
+ */
+export function repeatedWeeks(
+  checks: Readonly<Record<string, PhaseAttempt>> | undefined,
+): Set<number> {
+  const weeks = new Set<number>();
+  for (const attempt of Object.values(checks ?? {})) {
+    for (const week of attempt.failedWeeks) weeks.add(week);
+  }
+  return weeks;
+}
+
+/**
+ * The plan week a calendar week runs (document 08 §3). Every extension shifts the plan one week
+ * later; the calendar keeps counting, which is why the VO2 gate's `weekIndex ≥ 8` still means
+ * eight weeks of training and why the reassessment in week 13 slides by the same amount.
+ */
+export function planWeekAt(calendarWeek: number, repeated: ReadonlySet<number>): number {
+  let shift = 0;
+  for (const week of repeated) if (week <= calendarWeek) shift += 1;
+  return Math.max(1, calendarWeek - shift);
+}
+
+/** True when this calendar week is repeating the previous plan week: no programmed step in it. */
+export function isRepeatedWeek(
+  checks: Readonly<Record<string, PhaseAttempt>> | undefined,
+  calendarWeek: number,
+): boolean {
+  return repeatedWeeks(checks).has(calendarWeek);
+}
+
+// ------------------------------------------------- gate reminders (document 08 §4.3)
+
+/** The part of a gate this file needs for reminders; the rest of the shape lives in the plan. */
+export interface GateReminderSpec {
+  id: string;
+  unlocks?: { remind?: { week: number; message: string } | undefined } | undefined;
+  ifClosed?: { remind?: { week: number; message: string } | undefined } | undefined;
+}
+
+export interface GateReminder {
+  gateId: string;
+  /** The id the plan named, so the app can key on it instead of matching text. */
+  messageId: string;
+  text: string;
+}
+
+/**
+ * What a reminder says. A plan names the message, not the sentence: the text belongs with the
+ * language the rest of the engine speaks, and an id the catalogue does not know is a seed bug, not
+ * a reason to show the athlete a raw identifier.
+ */
+export const GATE_REMINDER_TEXT: Readonly<Record<string, string>> = {
+  gate_jump_physio:
+    'Gate za skok traži procenu fizioterapeuta. Ovo su tvoji rezultati iz sale koje možeš da poneseš.',
+};
+
+/**
+ * Reminders for the week (document 08 §4.3, point 4). One is shown in the week the plan names and
+ * again at the next reassessment, never more often: a message that repeats every week stops being
+ * read, and this one asks the athlete to book an appointment, not to train differently.
+ *
+ * The branch decides ownership: a gate that stands open no longer reminds the athlete about what
+ * its closed branch was waiting for.
+ */
+export function gateReminders(
+  gates: readonly GateReminderSpec[],
+  openGates: ReadonlySet<string>,
+  week: { plan: number; kind: string },
+  numbers: readonly GateNumbers[] = [],
+): GateReminder[] {
+  const reminders: GateReminder[] = [];
+  for (const gate of gates) {
+    const open = openGates.has(gate.id);
+    const remind = (open ? gate.unlocks : gate.ifClosed)?.remind;
+    if (!remind) continue;
+    const due =
+      week.plan === remind.week || (week.plan > remind.week && week.kind === 'ASSESSMENT');
+    if (!due) continue;
+    const text = GATE_REMINDER_TEXT[remind.message];
+    if (text === undefined) continue;
+    const line = measuredLine(numbers.find((n) => n.id === gate.id));
+    reminders.push({
+      gateId: gate.id,
+      messageId: remind.message,
+      text: line === undefined ? text : `${text} ${line}`,
+    });
+  }
+  return reminders;
+}
+
+/** What a gate measured, kept alongside its status so a reminder can quote it any day of the week. */
+export interface GateNumbers {
+  id: string;
+  values?: readonly { metric: string; actual: string | number | boolean }[] | undefined;
+}
+
+/** The numbers the gate read, in the plan's order, so the athlete can read them out at the clinic. */
+export function gateValues(
+  result: GateResult,
+): { metric: string; actual: string | number | boolean }[] {
+  const values: { metric: string; actual: string | number | boolean }[] = [];
+  for (const criterion of result.criteria) {
+    if (criterion.actual !== null)
+      values.push({ metric: criterion.metric, actual: criterion.actual });
+  }
+  return values;
+}
+
+function measuredLine(numbers: GateNumbers | undefined): string | undefined {
+  const values = numbers?.values ?? [];
+  if (values.length === 0) return undefined;
+  return `${values.map((v) => `${v.metric}: ${String(v.actual)}`).join(' · ')}.`;
 }

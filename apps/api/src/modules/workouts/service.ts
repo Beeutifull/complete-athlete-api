@@ -25,7 +25,11 @@ import {
   e1rm,
   evaluateGates,
   type FatigueAssessment,
+  type GateReminder,
   type GateSpec,
+  gateReminders,
+  gateValues,
+  isRepeatedWeek,
   KNEE_RED_FLAG_QUESTIONS,
   type LiftSession,
   type LiveSafety,
@@ -41,6 +45,7 @@ import {
   painfulJoints,
   painLadderStep,
   painQuestions,
+  planWeekAt,
   type ReadinessResult,
   type RedFlag,
   raiseRedFlag,
@@ -48,6 +53,7 @@ import {
   readState,
   recordDecision,
   rememberWorkingLoad,
+  repeatedWeeks,
   resolveDetailed,
   resolveSession,
   type SkillLadderSpec,
@@ -78,6 +84,10 @@ export interface TodayResult {
     blockId: string;
     weekInBlock: number;
     kind: 'TRAINING' | 'ASSESSMENT' | 'COMPLETED';
+    /** Weeks since the program started; it and `index` part ways after an extension. */
+    calendar: number;
+    /** This week repeats the previous plan week because a phase check failed (document 08 §3). */
+    repeated: boolean;
   };
   schedule: WeekSchedule | null;
   workout: WorkoutRow | null;
@@ -95,6 +105,8 @@ export interface TodayResult {
   fatigue: FatigueView | null;
   /** Every gate with whether it stands open and what is still missing (document 08 §4). */
   gates: { id: string; open: boolean; reason: string }[];
+  /** Things to do outside the gym, e.g. book the assessment a gate is waiting on (document 08 §4.3). */
+  reminders: GateReminder[];
   /** The last phase decision, when the plan has reached a boundary (document 08 §3). */
   phase: {
     lastTransition: string | null;
@@ -390,15 +402,40 @@ export function workoutService(
       const dayOffset = daysBetween(assignment.startDate, date);
       if (dayOffset < 0)
         throw new AppError(409, 'CONFLICT', `program starts on ${assignment.startDate}`);
-      const weekIndex = Math.floor(dayOffset / 7) + 1;
-      const located = locateWeek(template, weekIndex);
-      const weekStart = addDays(assignment.startDate, (weekIndex - 1) * 7);
+      // Two different weeks (document 08 §3). The calendar week counts days since day one and
+      // never moves; the plan week is what the athlete trains, and every failed phase check pushes
+      // it one week back so the last week of the phase runs again. Gates read the calendar (eight
+      // weeks of aerobic base stay eight weeks), the plan reads the plan week.
+      const calendarWeek = Math.floor(dayOffset / 7) + 1;
+      // Read once: `readState` rebuilds the whole object, and this endpoint is the one the app
+      // opens on every screen.
+      const saved = readState(assignment.state);
+      let weekIndex = planWeekAt(calendarWeek, repeatedWeeks(saved.phase?.checks));
+      let located = locateWeek(template, weekIndex);
+      const weekStart = addDays(assignment.startDate, (calendarWeek - 1) * 7);
       const weekEnd = addDays(weekStart, 6);
+      const repeatedNow = (state: AssignmentState): boolean =>
+        isRepeatedWeek(state.phase?.checks, calendarWeek);
+      const weekView = (state: AssignmentState): TodayResult['week'] => ({
+        index: weekIndex,
+        ...located,
+        calendar: calendarWeek,
+        repeated: repeatedNow(state),
+      });
+      // Reminders are derived, not stored: the status and the numbers behind them are written by
+      // the daily pass, and this only decides whether this week is one of the weeks that show them.
+      const remindersFor = (state: AssignmentState): GateReminder[] =>
+        gateReminders(
+          template.gates ?? [],
+          new Set(state.openGates ?? []),
+          { plan: weekIndex, kind: located.kind },
+          state.gateStatus ?? [],
+        );
 
       if (located.kind !== 'TRAINING') {
         return {
           date,
-          week: { index: weekIndex, ...located },
+          week: weekView(saved),
           schedule: null,
           workout: null,
           session: null,
@@ -406,8 +443,9 @@ export function workoutService(
           aerobic: null,
           painQuestions: [],
           fatigue: null,
-          gates: readState(assignment.state).gateStatus ?? [],
-          phase: phaseView(readState(assignment.state), weekIndex),
+          gates: saved.gateStatus ?? [],
+          reminders: remindersFor(saved),
+          phase: phaseView(saved, weekIndex, repeatedNow(saved)),
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -447,33 +485,20 @@ export function workoutService(
       if (!sessionId) {
         return {
           date,
-          week: { index: weekIndex, ...located },
+          week: weekView(saved),
           schedule,
           workout: null,
           session: null,
           plannedSets: 0,
           aerobic: null,
-          painQuestions: painQuestions(readState(assignment.state).pain, date),
+          painQuestions: painQuestions(saved.pain, date),
           fatigue: null,
-          gates: readState(assignment.state).gateStatus ?? [],
-          phase: phaseView(readState(assignment.state), weekIndex),
+          gates: saved.gateStatus ?? [],
+          reminders: remindersFor(saved),
+          phase: phaseView(saved, weekIndex, repeatedNow(saved)),
         };
       }
-      let stored = readState(assignment.state);
-      // Rule D decides on the week, so it runs once, when a new plan week first opens.
-      if (stored.aerobic?.week !== weekIndex) {
-        const decided = await decideAerobicWeek(stored, {
-          template,
-          weekIndex,
-          athleteId,
-          startDate: assignment.startDate,
-          parameterValues: assignment.parameterValues as ParameterValues,
-        });
-        if (decided) {
-          stored = decided;
-          await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
-        }
-      }
+      let stored = saved;
       // Judged and written only for the athlete's actual day. `?date=` is a window into another
       // day of the plan: replaying an old week must not open a deload proposal, and asking for a
       // date nine weeks ahead must not open a gate that is nine weeks away. The pass also re-runs
@@ -484,7 +509,9 @@ export function workoutService(
       if (date === realToday && stale) {
         const parameterValues = assignment.parameterValues as ParameterValues;
         const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength), {
-          weekIndex,
+          // Metrics count calendar weeks: an extension must not buy back a week of aerobic base,
+          // and `notBeforeWeek` is a floor in real time (document 08 §3).
+          weekIndex: calendarWeek,
           // The snapshot taken when the current phase began, so a restriction added in week 3
           // stops being "new" once the next phase starts. Before the first boundary, what the
           // assessment derived is the starting point.
@@ -500,8 +527,8 @@ export function workoutService(
             : undefined,
         });
         // Document 08 §3: at the end of a phase the four conditions decide whether the plan
-        // moves on. The decision is recorded here; repeating the week itself is the next step.
-        stored = checkPhase(stored, read.metrics, weekIndex, date);
+        // moves on, or repeats the week it was judging.
+        stored = checkPhase(stored, read.metrics, weekIndex, calendarWeek, date);
         // Document 08 §4: gates are decided from history, never from the calendar alone.
         const gates = evaluateGates(template.gates as GateSpec[], {
           ...read.metrics,
@@ -512,7 +539,12 @@ export function workoutService(
         stored = {
           ...stored,
           openGates: gates.filter((g) => g.open).map((g) => g.id),
-          gateStatus: gates.map((g) => ({ id: g.id, open: g.open, reason: g.reason })),
+          gateStatus: gates.map((g) => ({
+            id: g.id,
+            open: g.open,
+            reason: g.reason,
+            values: gateValues(g),
+          })),
         };
         if (weekIndex > 1) {
           stored = withFatigue(stored, read.assessment, date);
@@ -520,6 +552,26 @@ export function workoutService(
         }
         stored = { ...stored, checkedOn: date, checkedProfileAt: profileAt };
         await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+        // A check that failed just now repeats the week it was judging, from today (document 08
+        // §3). The block is the same either way — every phase boundary sits inside one block — so
+        // only the week the plan resolves moves.
+        weekIndex = planWeekAt(calendarWeek, repeatedWeeks(stored.phase?.checks));
+        located = locateWeek(template, weekIndex);
+      }
+      // Rule D decides on the week, so it runs once, when a new plan week first opens. It runs
+      // after the phase check on purpose: a repeated week keeps the aerobic dose it already had.
+      if (stored.aerobic?.week !== weekIndex) {
+        const decided = await decideAerobicWeek(stored, {
+          template,
+          weekIndex,
+          athleteId,
+          startDate: assignment.startDate,
+          parameterValues: assignment.parameterValues as ParameterValues,
+        });
+        if (decided) {
+          stored = decided;
+          await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+        }
       }
       const live = liveSafety(athlete, stored, exercises);
       const zone2Minutes = stateZone2Minutes(stored, weekIndex);
@@ -550,7 +602,7 @@ export function workoutService(
       if (todays) {
         return {
           date,
-          week: { index: weekIndex, ...located },
+          week: weekView(stored),
           schedule,
           workout: todays,
           session,
@@ -559,7 +611,8 @@ export function workoutService(
           painQuestions: painQuestions(stored.pain, date),
           fatigue: fatigueView(stored),
           gates: stored.gateStatus ?? [],
-          phase: phaseView(stored, weekIndex),
+          reminders: remindersFor(stored),
+          phase: phaseView(stored, weekIndex, repeatedNow(stored)),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -567,7 +620,7 @@ export function workoutService(
         await assignments.setCurrentWeek(assignment.id, weekIndex);
       return {
         date,
-        week: { index: weekIndex, ...located },
+        week: weekView(stored),
         schedule,
         workout: created.workout,
         session,
@@ -576,7 +629,8 @@ export function workoutService(
         painQuestions: painQuestions(stored.pain, date),
         fatigue: fatigueView(stored),
         gates: stored.gateStatus ?? [],
-        phase: phaseView(stored, weekIndex),
+        reminders: remindersFor(stored),
+        phase: phaseView(stored, weekIndex, repeatedNow(stored)),
       };
     },
 
@@ -912,6 +966,12 @@ export function workoutService(
       const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
       const parameterValues = assignment.parameterValues as ParameterValues;
       const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
+      // Was this session planned in a week the plan is repeating (document 08 §3)? Derived from
+      // the day it was planned for, so it stays true when the athlete finishes the session late.
+      const repeatedWeek = isRepeatedWeek(
+        state.phase?.checks,
+        Math.floor(daysBetween(assignment.startDate, workout.plannedOn) / 7) + 1,
+      );
       const at = new Date();
       const decisions: ExerciseDecision[] = [];
 
@@ -936,6 +996,7 @@ export function workoutService(
             rule,
             state.exercises[exerciseId]?.freezeStepUntilWeek,
             workout.weekIndex,
+            repeatedWeek,
           ),
           phase: workout.phase as Parameters<typeof decide>[0]['phase'],
           pain: painful.has(exerciseId),
@@ -1169,14 +1230,22 @@ function skillInput(
   };
 }
 
-/** Applies the freeze window a hard decrease set: no programmed step while it lasts (document 06 §4). */
+/**
+ * Applies the freeze window a hard decrease set: no programmed step while it lasts (document 06
+ * §4). A week that repeats because a phase did not close is frozen for the same reason
+ * (document 08 §3): it runs "with the same parameters", and a programmed step would make the
+ * repeat heavier than the week it is repeating.
+ */
 function engineRule(
   rule: SlotRule,
   freezeUntilWeek: number | undefined,
   weekIndex: number,
+  repeatedWeek = false,
 ): Parameters<typeof decide>[0]['rule'] {
   const r = rule.progression;
-  if (r.type === 'rpe_based' && freezeUntilWeek !== undefined && weekIndex < freezeUntilWeek) {
+  if (r.type !== 'rpe_based') return r as Parameters<typeof decide>[0]['rule'];
+  if (repeatedWeek) return { ...r, programmedStep: false };
+  if (freezeUntilWeek !== undefined && weekIndex < freezeUntilWeek) {
     return { ...r, programmedStep: false };
   }
   return r as Parameters<typeof decide>[0]['rule'];
@@ -1270,10 +1339,11 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
 function checkPhase(
   state: AssignmentState,
   metrics: MetricInput,
-  weekIndex: number,
+  planWeek: number,
+  calendarWeek: number,
   today: string,
 ): AssignmentState {
-  const transition = transitionAt(weekIndex);
+  const transition = transitionAt(planWeek);
   if (transition === undefined) return state;
   if (state.phase?.lastTransition === transition) return state;
   const checks = state.phase?.checks ?? {};
@@ -1308,7 +1378,13 @@ function checkPhase(
         ...checks,
         [transition]: {
           checkedOn: today,
-          failedWeeks: failedWeeks.includes(weekIndex) ? failedWeeks : [...failedWeeks, weekIndex],
+          // The calendar week the failure costs, which is the week that now repeats the plan.
+          // A third failure records nothing: two extensions is the cap, and counting a third
+          // would push the plan week backwards instead of asking for a reassessment.
+          failedWeeks:
+            result.action !== 'EXTEND' || failedWeeks.includes(calendarWeek)
+              ? failedWeeks
+              : [...failedWeeks, calendarWeek],
         },
       },
       reason: result.reason,
@@ -1400,10 +1476,17 @@ function withFatigue(
   };
 }
 
-function phaseView(state: AssignmentState, weekIndex: number): TodayResult['phase'] {
+function phaseView(
+  state: AssignmentState,
+  weekIndex: number,
+  repeated: boolean,
+): TodayResult['phase'] {
   const phase = state.phase;
   if (!phase?.reason) return null;
-  const attempting = transitionAt(weekIndex) ?? null;
+  // A repeated week is still working towards the boundary it failed: week 8 run a second time is
+  // attempting "8->9", not nothing. Without the shift the athlete would be told the plan is
+  // mid-phase while the whole reason for the week is the transition it did not make.
+  const attempting = transitionAt(weekIndex + (repeated ? 1 : 0)) ?? null;
   const failed = attempting ? (phase.checks?.[attempting]?.failedWeeks.length ?? 0) : 0;
   return {
     lastTransition: phase.lastTransition ?? null,

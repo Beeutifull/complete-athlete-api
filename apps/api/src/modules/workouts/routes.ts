@@ -114,6 +114,10 @@ export const TodayResponse = z.object({
     blockId: z.string(),
     weekInBlock: z.number().int(),
     kind: z.enum(['TRAINING', 'ASSESSMENT', 'COMPLETED']),
+    /** Nedelja po kalendaru od početka programa; razlikuje se od `index` posle produžetka faze. */
+    calendar: z.number().int(),
+    /** Ova nedelja ponavlja prethodnu plansku nedelju jer provera faze nije prošla (dokument 08 §3). */
+    repeated: z.boolean(),
   }),
   schedule: z
     .object({
@@ -158,6 +162,8 @@ export const TodayResponse = z.object({
     .nullable(),
   /** Svaki gate sa tim da li stoji otvoren i šta još nedostaje (dokument 08 §4). */
   gates: z.array(z.object({ id: SnakeId, open: z.boolean(), reason: z.string() })),
+  /** Šta treba obaviti van sale, npr. zakazati procenu koju gate čeka (dokument 08 §4.3). */
+  reminders: z.array(z.object({ gateId: SnakeId, messageId: SnakeId, text: z.string() })),
   /** Poslednja odluka o prelasku faze, kad je plan stigao do granice (dokument 08 §3). */
   phase: z
     .object({

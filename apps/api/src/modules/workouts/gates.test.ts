@@ -40,6 +40,15 @@ const post = (url: string, payload: unknown = {}) =>
   app.inject({ method: 'POST', url, headers: auth, payload });
 const patch = (url: string, payload: unknown) =>
   app.inject({ method: 'PATCH', url, headers: auth, payload });
+const put = (url: string, payload: unknown) =>
+  app.inject({ method: 'PUT', url, headers: auth, payload });
+
+interface SetRow {
+  id: string;
+  exerciseId: string;
+  plannedReps: number | null;
+  plannedKg: number | null;
+}
 
 const gatesOn = async (date: string): Promise<Gate[]> => {
   const res = await get(`/athletes/${athleteId}/workouts/today?date=${date}`);
@@ -212,5 +221,81 @@ describe('prelazak faze se proverava na granici (dokument 08 §3)', () => {
     const after = (await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`)).json().phase;
     expect(after.attempting).toBe('8->9');
     expect(after.extensions).toBe(before.extensions);
+  });
+});
+
+describe('produžetak faze i podsetnici (dokument 08 §3, §4.3)', () => {
+  it('pala provera vraća plan na poslednju nedelju faze, a kalendar ide dalje', async () => {
+    const res = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    expect(res.statusCode).toBe(200);
+    const week = res.json().week as {
+      index: number;
+      calendar: number;
+      repeated: boolean;
+      blockId: string;
+      weekInBlock: number;
+    };
+    // kalendar je nedelja 9, ali prelaz 8→9 nije prošao, pa se trenira nedelja 8 ponovo
+    expect(week.calendar).toBe(9);
+    expect(week.index).toBe(8);
+    expect(week.repeated).toBe(true);
+    expect(week.blockId).toBe('block_2');
+    expect(week.weekInBlock).toBe(1);
+    // i dalje se pokušava isti prelaz, inače bi atleta video „sredina faze" bez razloga
+    expect(res.json().phase.attempting).toBe('8->9');
+    expect(res.json().phase.extensions).toBe(1);
+  });
+
+  it('podsetnik za fizioterapeuta stiže u svojoj nedelji, sa brojevima iz sale', async () => {
+    // danas je plan nedelja 8; nedelja 9 plana pada u sledeću kalendarsku nedelju
+    const today = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    expect(today.json().reminders).toEqual([]);
+
+    const next = await get(`/athletes/${athleteId}/workouts/today?date=${shift(7)}`);
+    expect(next.json().week.index).toBe(9);
+    const reminders = next.json().reminders as {
+      gateId: string;
+      messageId: string;
+      text: string;
+    }[];
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0]?.gateId).toBe('jumping');
+    expect(reminders[0]?.messageId).toBe('gate_jump_physio');
+    expect(reminders[0]?.text).toContain('fizioterapeuta');
+    // ono što je izmereno u sali ide uz podsetnik, da atleta ima šta da ponese na pregled
+    expect(reminders[0]?.text).toContain('lsiQuad: 0.94');
+  });
+
+  it('ponovljena nedelja se trenira sa istim parametrima: bez planiranog skoka', async () => {
+    const today = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    const workoutId = today.json().workout.id as string;
+    const started = await post(`/workouts/${workoutId}/start`, {});
+    expect(started.statusCode).toBe(200);
+    const sets = (started.json().sets as SetRow[]).filter((s) => s.exerciseId === 'bench_press');
+    expect(sets.length).toBeGreaterThan(0);
+    for (const set of sets) {
+      const res = await put(`/workouts/${workoutId}/sets/${set.id}`, {
+        actualReps: set.plannedReps,
+        actualKg: set.plannedKg,
+        rpe: 7,
+        completed: true,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const finished = await post(`/workouts/${workoutId}/finish`, {});
+    expect(finished.statusCode).toBe(200);
+    const bench = (
+      finished.json().decisions as {
+        exerciseId: string;
+        action: string;
+        nextKg?: number;
+        reason: string;
+      }[]
+    ).find((d) => d.exerciseId === 'bench_press');
+    // sve serije u ciljnom RPE: da nedelja nije ponovljena, plan bi ovde nosio +2,5 kg
+    expect(bench?.action).toBe('HOLD');
+    expect(bench?.nextKg).toBe(sets[0]?.plannedKg);
+    // razlog mora biti baš izostanak skoka, a ne RPE iznad cilja ili nešto treće
+    expect(bench?.reason).toContain('Bez programiranog skoka');
   });
 });

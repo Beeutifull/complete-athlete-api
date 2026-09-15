@@ -123,7 +123,18 @@ export interface AssignmentState {
   /** Gates that stand open right now (document 08 §4), re-decided once a day. */
   openGates?: string[] | undefined;
   /** Every gate with why it is where it is, so the athlete sees what is missing, not only that. */
-  gateStatus?: { id: string; open: boolean; reason: string }[] | undefined;
+  gateStatus?:
+    | {
+        id: string;
+        open: boolean;
+        reason: string;
+        /**
+         * What the gate's criteria read, kept so a reminder can quote the numbers on any day of
+         * the week: the metrics themselves are a database pass that runs once a day.
+         */
+        values?: { metric: string; actual: string | number | boolean }[] | undefined;
+      }[]
+    | undefined;
   /** Phase transitions the plan has made, and how many weeks a phase was extended (document 08 §3). */
   phase?: PhaseState | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
