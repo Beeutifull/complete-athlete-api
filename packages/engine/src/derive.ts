@@ -169,11 +169,19 @@ export function deriveParameterValues(input: DeriveInput): Derived {
     push_up: pushUpLevel,
   };
 
+  // Document 11 §9: the measured hold is the starting work target on the level it maps to.
+  const skillTargets: Record<string, number> = {
+    dead_hang: r.deadHangSeconds,
+    tuck_l_sit: r.tuckLSitSeconds,
+    ...(r.oneLegLSitSeconds !== undefined ? { one_leg_l_sit: r.oneLegLSitSeconds } : {}),
+  };
+
   const parameterValues: ParameterValues = {
     e1rm: e1rmMap,
     ...(zone2 ? { zone2 } : {}),
     flags: { mobility, restrictions, clinicianClearance },
     skillLevels,
+    skillTargets,
     trainingStatus: status,
     ...(retrainingWeeks !== undefined ? { retrainingWeeks } : {}),
     ...(h?.oldWorkingLoads ? { oldWorkingLoads: h.oldWorkingLoads } : {}),

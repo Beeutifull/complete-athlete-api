@@ -30,6 +30,8 @@ export const LevelWork = z.object({
   sets: z.number().int().positive(),
   reps: z.union([z.number().int().positive(), RepRange, z.literal('to_rir_2')]).optional(),
   seconds: z.number().positive().optional(),
+  /** Increase per step for `duration_progression` levels (document 11: +5 s, L-sit 2–3 s). */
+  stepSeconds: z.number().positive().default(5),
   maxRpe: Rpe.default(8),
   perWeek: z.tuple([z.number().int().positive(), z.number().int().positive()]),
 });
@@ -42,6 +44,12 @@ export const SkillLevel = z.object({
   entry: LevelCriterion,
   exit: LevelCriterion,
   work: LevelWork,
+  /**
+   * A level that checks position rather than training it (document 11 §3, dip level 1): one
+   * passed test at or under `work.maxRpe` moves the athlete up, with no second confirmation
+   * and no two-session settling window.
+   */
+  screening: z.boolean().default(false),
   workRule: ProgressionType,
   typicalWeeks: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
 });

@@ -258,6 +258,11 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "stepSeconds": {
+                "default": 5,
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
               "maxRpe": {
                 "default": 8,
                 "type": "number",
@@ -288,6 +293,10 @@
               "sets",
               "perWeek"
             ]
+          },
+          "screening": {
+            "default": false,
+            "type": "boolean"
           },
           "workRule": {
             "type": "string",

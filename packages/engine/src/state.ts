@@ -1,11 +1,12 @@
 import type { Decision } from './decision.js';
 import type { PainFlag, RedFlag } from './pain.js';
+import type { SkillState } from './rules/rule-e.js';
 
 /**
  * Engine state carried on `program_assignments.state` (docs/design/database.md §2.3).
  * The engine owns the shape and migrates it on read, so the database never rewrites data.
  */
-export const ASSIGNMENT_STATE_VERSION = 1;
+export const ASSIGNMENT_STATE_VERSION = 2;
 
 export interface ExerciseState {
   /** Load for the next session of this exercise; absent for bodyweight work. */
@@ -22,6 +23,8 @@ export interface ExerciseState {
   week2Kg?: number | undefined;
   /** Consecutive weeks whose average RPE landed above target; at 3 Rule F switches off. */
   weeksAboveTarget?: number | undefined;
+  /** Rule C: seconds or metres to aim for in the next session of this exercise. */
+  targetDuration?: number | undefined;
 }
 
 export interface AssignmentState {
@@ -31,6 +34,8 @@ export interface AssignmentState {
   pain?: Record<string, PainFlag> | undefined;
   /** Red flags per joint; only a clinician clears them (document 09 §5). */
   redFlags?: Record<string, RedFlag> | undefined;
+  /** Level and test counters per skill ladder (document 06 §8, document 11 §8). */
+  skills?: Record<string, SkillState> | undefined;
   /** Gates opened so far (document 08 §4); phase 4 fills this. */
   openGates?: string[] | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
@@ -53,11 +58,28 @@ export function readState(raw: unknown): AssignmentState {
   return {
     version: ASSIGNMENT_STATE_VERSION,
     exercises,
+    ...(s.skills ? { skills: s.skills } : {}),
     ...(s.pain ? { pain: s.pain } : {}),
     ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
+}
+
+/** Duration targets for `resolveSession`: `{ exerciseId: seconds | metres }`. */
+export function stateDurations(state: AssignmentState): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, e] of Object.entries(state.exercises)) {
+    if (e.targetDuration !== undefined) out[id] = e.targetDuration;
+  }
+  return out;
+}
+
+/** Current level per ladder, for `resolveSession`. */
+export function stateSkillLevels(state: AssignmentState): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, skill] of Object.entries(state.skills ?? {})) out[id] = skill.level;
+  return out;
 }
 
 /** Loads for `resolveSession`: `{ exerciseId: kg }` from the per-exercise state. */
@@ -101,6 +123,7 @@ export function recordDecision(input: RecordDecisionInput): AssignmentState {
       workoutId: input.workoutId,
     },
   };
+  if (decision.targetDuration !== undefined) next.targetDuration = decision.targetDuration;
   if (decision.freezeProgrammedStepWeeks !== undefined) {
     next.freezeStepUntilWeek = weekIndex + decision.freezeProgrammedStepWeeks;
   }
@@ -111,7 +134,45 @@ export function recordDecision(input: RecordDecisionInput): AssignmentState {
   if (decision.aboveTarget !== undefined) {
     next.weeksAboveTarget = decision.aboveTarget ? (prev.weeksAboveTarget ?? 0) + 1 : 0;
   }
-  return { ...state, exercises: { ...state.exercises, [exerciseId]: next } };
+  const folded: AssignmentState = {
+    ...state,
+    exercises: { ...state.exercises, [exerciseId]: next },
+  };
+  return decision.skillId ? foldSkill(folded, decision, weekIndex) : folded;
+}
+
+/**
+ * Rule E bookkeeping (document 06 §8): the exit hits inside the two-week window, the run of
+ * missed entries, and the settling counter that keeps the first two sessions of a new level
+ * free of tests (document 11 §8.7).
+ */
+function foldSkill(state: AssignmentState, decision: Decision, weekIndex: number): AssignmentState {
+  const skillId = decision.skillId as string;
+  const prev: SkillState = state.skills?.[skillId] ?? { level: decision.nextSkillLevel ?? 1 };
+  const levelChanged =
+    decision.nextSkillLevel !== undefined && decision.nextSkillLevel !== prev.level;
+  const test = decision.skillTest;
+  const exitWeeks = levelChanged
+    ? []
+    : test?.exitMet
+      ? [...(prev.exitWeeks ?? []), weekIndex].filter((w) => w > weekIndex - 2)
+      : (prev.exitWeeks ?? []).filter((w) => w > weekIndex - 2);
+  const entryMisses = levelChanged
+    ? 0
+    : test === undefined
+      ? (prev.entryMisses ?? 0)
+      : test.entryMet
+        ? 0
+        : (prev.entryMisses ?? 0) + 1;
+  const skill: SkillState = {
+    level: decision.nextSkillLevel ?? prev.level,
+    exitWeeks,
+    entryMisses,
+    sessionsOnLevel: levelChanged ? 0 : (prev.sessionsOnLevel ?? 0) + 1,
+    ...(decision.targetDuration !== undefined ? { targetSeconds: decision.targetDuration } : {}),
+    ...(decision.targetReps !== undefined ? { targetReps: decision.targetReps } : {}),
+  };
+  return { ...state, skills: { ...state.skills, [skillId]: skill } };
 }
 
 /** Exercises that currently carry an ACTIVE pain flag, across joints. */

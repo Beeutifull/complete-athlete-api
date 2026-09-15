@@ -2,6 +2,12 @@
 export interface ActualSet {
   reps: number;
   kg?: number | undefined;
+  /** Holds and hangs: seconds actually held. */
+  seconds?: number | undefined;
+  /** Carries: metres actually covered. */
+  meters?: number | undefined;
+  /** Skill test: false when the reps broke the strict standard and do not count (document 11 §8.4). */
+  strict?: boolean | undefined;
   /** 1–10 in 0.5 steps; undefined when the athlete skipped the rating. */
   rpe?: number | undefined;
   completed?: boolean | undefined;

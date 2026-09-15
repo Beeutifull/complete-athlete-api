@@ -11,9 +11,13 @@ export const SetLog = z.object({
   plannedReps: z.number().int().positive().optional(),
   plannedKg: z.number().nonnegative().optional(),
   plannedSeconds: z.number().positive().optional(),
+  plannedMeters: z.number().positive().optional(),
   actualReps: z.number().int().nonnegative().optional(),
   actualKg: z.number().nonnegative().optional(),
   actualSeconds: z.number().nonnegative().optional(),
+  actualMeters: z.number().nonnegative().optional(),
+  /** Skill test set: false marks reps that broke the strict standard (document 11 §8.4). */
+  strict: z.boolean().optional(),
   rpe: Rpe.optional(),
   completed: z.boolean(),
   note: z.string().optional(),

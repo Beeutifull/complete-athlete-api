@@ -1,7 +1,12 @@
-import { type Exercise, indexExercises, type ProgramTemplate } from '@complete-athlete/domain';
+import {
+  type Exercise,
+  indexExercises,
+  type ProgramTemplate,
+  type SkillLadder,
+} from '@complete-athlete/domain';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { exercises, programTemplates } from '../db/schema.js';
+import { exercises, programTemplates, skillLadders } from '../db/schema.js';
 import { NotFoundError } from './errors.js';
 
 /**
@@ -10,6 +15,7 @@ import { NotFoundError } from './errors.js';
  */
 export function contentCache(db: Db, ttlMs = 5 * 60 * 1000) {
   let exerciseIndex: { at: number; value: ReadonlyMap<string, Exercise> } | undefined;
+  let skillIndex: { at: number; value: ReadonlyMap<string, SkillLadder> } | undefined;
   const templates = new Map<string, { at: number; value: ProgramTemplate }>();
   const fresh = (at: number) => Date.now() - at < ttlMs;
 
@@ -19,6 +25,15 @@ export function contentCache(db: Db, ttlMs = 5 * 60 * 1000) {
       const rows = await db.select({ body: exercises.body }).from(exercises);
       exerciseIndex = { at: Date.now(), value: indexExercises(rows.map((r) => r.body)) };
       return exerciseIndex.value;
+    },
+    /** Skill ladders by `skillId` (document 11); Rule E reads the levels from here. */
+    async skills(): Promise<ReadonlyMap<string, SkillLadder>> {
+      if (skillIndex && fresh(skillIndex.at)) return skillIndex.value;
+      const rows = await db.select({ body: skillLadders.body }).from(skillLadders);
+      const map = new Map<string, SkillLadder>();
+      for (const row of rows) map.set(row.body.skillId, row.body);
+      skillIndex = { at: Date.now(), value: map };
+      return skillIndex.value;
     },
     async template(id: string, version: string): Promise<ProgramTemplate> {
       const key = `${id}@${version}`;
@@ -47,6 +62,7 @@ export function contentCache(db: Db, ttlMs = 5 * 60 * 1000) {
     },
     invalidate() {
       exerciseIndex = undefined;
+      skillIndex = undefined;
       templates.clear();
     },
   };

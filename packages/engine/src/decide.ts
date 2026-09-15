@@ -3,6 +3,8 @@ import type { Decision } from './decision.js';
 import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
 import { ruleA } from './rules/rule-a.js';
 import { ruleB } from './rules/rule-b.js';
+import { ruleC } from './rules/rule-c.js';
+import { ruleE, type SkillLevelSpec, type SkillState } from './rules/rule-e.js';
 import { type RetrainingInput, retrainingStep } from './rules/rule-f.js';
 import { type ActualSet, fmt } from './session.js';
 
@@ -26,7 +28,20 @@ export type Rule =
       maxRpe?: number | undefined;
       decreasePct?: number | undefined;
     }
-  | { type: 'duration_progression' | 'aerobic_zone2' | 'skill_level' | 'vo2_interval' | 'none' };
+  | {
+      type: 'duration_progression';
+      targetSeconds?: number | undefined;
+      targetMeters?: number | undefined;
+      stepSeconds?: number | undefined;
+      stepMeters?: number | undefined;
+      sets: number;
+      maxRpe?: number | undefined;
+      maxSeconds?: number | undefined;
+      maxMeters?: number | undefined;
+      thenStep?: Step | undefined;
+    }
+  | { type: 'skill_level'; skillId: string; maxRpe?: number | undefined }
+  | { type: 'aerobic_zone2' | 'vo2_interval' | 'none' };
 
 export interface DecideInput {
   rule: Rule;
@@ -41,6 +56,8 @@ export interface DecideInput {
     sets: readonly ActualSet[];
     step: Step;
     rounding?: RoundingOptions | undefined;
+    /** Rule C: the running target from the state, when it has moved past the prescription. */
+    targetDuration?: number | undefined;
   };
   /** Required in CALIBRATION: the week's planned RPE. */
   calibration?: { plannedRpe: number } | undefined;
@@ -51,6 +68,17 @@ export interface DecideInput {
    * Replaces Rule A's programmed step with the weekly step that closes the gap.
    */
   retraining?: Omit<RetrainingInput, 'stepKg' | 'increment'> | undefined;
+  /** Required for `skill_level`: the ladder from the content and the athlete's place on it. */
+  skill?:
+    | {
+        ladder: readonly SkillLevelSpec[];
+        state: SkillState;
+        /** Plan week of the finished session; the promotion window is two of them. */
+        weekIndex: number;
+        /** False under REDUCED, in a deload, or with a pain flag (document 11 §8.6). */
+        testable?: boolean | undefined;
+      }
+    | undefined;
 }
 
 export const DELOAD_DEFAULT_WEIGHT_PCT = 10;
@@ -71,7 +99,10 @@ export function decide(input: DecideInput): Decision {
     };
   }
 
-  if (input.phase === 'CALIBRATION') {
+  // Calibration is about load (document 05 §5): it has nothing to say to a bodyweight hold,
+  // a skill ladder or an aerobic block, which keep running on their own rules in weeks 1–2.
+  const calibratable = input.rule.type === 'rpe_based' || input.rule.type === 'double_progression';
+  if (input.phase === 'CALIBRATION' && calibratable) {
     const plannedRpe = input.calibration?.plannedRpe;
     if (plannedRpe === undefined) {
       return {
@@ -154,6 +185,66 @@ export function decide(input: DecideInput): Decision {
         step: session.step,
         rounding: session.rounding,
       });
+      break;
+    case 'duration_progression': {
+      const { type: _type, ...params } = input.rule;
+      const isDistance = params.targetMeters !== undefined;
+      const target = session.targetDuration;
+      decision = ruleC(
+        {
+          ...params,
+          ...(target !== undefined
+            ? isDistance
+              ? { targetMeters: target }
+              : { targetSeconds: target }
+            : {}),
+        },
+        {
+          currentKg: cur,
+          sets: session.sets,
+          step: session.step,
+          rounding: session.rounding,
+        },
+      );
+      break;
+    }
+    case 'skill_level': {
+      if (!input.skill) {
+        decision = {
+          action: 'DEFER',
+          reason: `Lestvica ${input.rule.skillId} nije učitana; nivo ostaje isti.`,
+        };
+        break;
+      }
+      decision = ruleE(
+        {
+          skillId: input.rule.skillId,
+          ladder: input.skill.ladder,
+          state: {
+            ...input.skill.state,
+            // the target the athlete actually saw today wins over the ladder's opening dose
+            targetSeconds: input.skill.state.targetSeconds ?? session.targetDuration,
+          },
+          weekIndex: input.skill.weekIndex,
+          testable: input.skill.testable ?? input.readiness !== 'REDUCED',
+          ...(input.rule.maxRpe !== undefined ? { maxRpe: input.rule.maxRpe } : {}),
+        },
+        {
+          currentKg: cur,
+          sets: session.sets,
+          step: session.step,
+          rounding: session.rounding,
+        },
+      );
+      break;
+    }
+    case 'aerobic_zone2':
+      // The decision unit for Zone 2 is the week, not the session (document 06 §7).
+      decision = {
+        action: 'HOLD',
+        reason:
+          'Aerobni minuti ulaze u nedeljni zbir. Doza za sledeću nedelju se računa na kraju ove.',
+      };
       break;
     default:
       decision = {

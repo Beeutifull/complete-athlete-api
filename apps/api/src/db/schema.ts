@@ -299,6 +299,8 @@ export const exerciseSets = pgTable(
     actualMeters: smallint(),
     rpe: rpe(),
     completed: boolean().notNull().default(false),
+    /** Skill test set: false marks reps that broke the strict standard (document 11 §8.4). */
+    strict: boolean(),
     note: text(),
     loggedAt: timestamp({ withTimezone: true }),
   },
