@@ -11,6 +11,7 @@ import type {
   SlotOverride,
   WeekOverride,
 } from '@complete-athlete/domain';
+import { DELOAD_MAX_RPE, deloadLoad, deloadSets, deloadZone2Band } from './deload.js';
 import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
 import { incrementFor, type RoundingOptions } from './rounding.js';
@@ -49,6 +50,8 @@ export interface AthleteState {
   durations?: Readonly<Record<string, number>> | undefined;
   /** Coming back from a pain substitution: the ceiling for the load (document 09 §10). */
   returnCaps?: Readonly<Record<string, number>> | undefined;
+  /** A deload the athlete accepted is running: the session is drawn lighter (document 13 §4). */
+  deloadActive?: boolean | undefined;
   /** Rule E: current level per ladder; wins over the level the assessment derived. */
   skillLevels?: Readonly<Record<string, number>> | undefined;
   /** Rule D: Zone 2 minutes per session id for this week, when the engine capped the plan. */
@@ -143,6 +146,7 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
     week,
     flags: new Set([...frozen.mobility, ...restrictions, ...clearance]),
     aclRestricted: restrictions.some((f) => f.startsWith('acl_')),
+    deload: input.athlete.state?.deloadActive === true,
     painful: new Set(live?.painfulExerciseIds ?? []),
     painJoints: (live?.painJoints ?? []).map(jointKey),
     kneeRedFlag: (live?.redFlagJoints ?? []).some((j) => j.startsWith('knee')),
@@ -194,7 +198,8 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
         week: input.weekIndex,
         session: session.meta.id,
       },
-      phase: week?.phase ?? 'PROGRESSION',
+      // A reactive deload overrides whatever phase the template had for this week (document 13 §4).
+      phase: ctx.deload ? 'DELOAD' : (week?.phase ?? 'PROGRESSION'),
       sections,
     },
     slotRules,
@@ -269,6 +274,7 @@ interface Ctx {
   week: WeekOverride | undefined;
   flags: ReadonlySet<string>;
   aclRestricted: boolean;
+  deload: boolean;
   painful: ReadonlySet<string>;
   painJoints: readonly string[];
   kneeRedFlag: boolean;
@@ -408,15 +414,20 @@ function resolveMergedSlot(
 
   let sets = (level?.work.sets ?? p.sets) + (week?.setsDelta?.[sectionType] ?? 0);
   if (sectionType === 'SKILL' && week?.skillSets !== undefined) sets = week.skillSets;
+  if (ctx.deload) sets = deloadSets(sets, exercise.pattern);
 
   const minutes = typeof p.minutes === 'object' ? weekMinutes(p.minutes.fromWeek, ctx) : p.minutes;
 
-  const rpeTarget = resolveRpeTarget(p, rule, week);
+  const rpeTarget = capRpe(resolveRpeTarget(p, rule, week), ctx.deload);
 
   const { loadKg, source } = resolveLoad(slot, exercise, ctx);
 
   const hr =
-    p.hr && pv.zone2 ? ([pv.zone2.hrFloor, pv.zone2.hrCeiling] as [number, number]) : undefined;
+    p.hr && pv.zone2
+      ? ctx.deload
+        ? deloadZone2Band(pv.zone2.hrFloor)
+        : ([pv.zone2.hrFloor, pv.zone2.hrCeiling] as [number, number])
+      : undefined;
   const aclNote = aclNoteFor(exercise, ctx);
   const perHand =
     exercise.pattern === 'CARRY' &&
@@ -566,6 +577,14 @@ export function resolveRpeTarget(
  * a substitute starts from scratch and an e1RM is never transferred between exercises
  * (document 09 §7). Without history of its own, a substitute shows no load and is ramped.
  */
+/** Nothing in a deload week is prescribed above RPE 7 (document 13 §4). */
+function capRpe(target: ResolvedSlot['rpeTarget'], deload: boolean): ResolvedSlot['rpeTarget'] {
+  if (!deload || !target) return target;
+  const max = target.max === undefined ? DELOAD_MAX_RPE : Math.min(target.max, DELOAD_MAX_RPE);
+  const min = target.min !== undefined ? Math.min(target.min, max) : undefined;
+  return { ...(min !== undefined ? { min } : {}), max };
+}
+
 function resolveLoad(
   slot: ExerciseSlot,
   exercise: Exercise,
@@ -573,6 +592,18 @@ function resolveLoad(
 ): { loadKg: number | undefined; source: string | undefined } {
   const cap = ctx.input.athlete.state?.returnCaps?.[exercise.id];
   const stateLoad = ctx.input.athlete.state?.loads?.[exercise.id];
+  // A deload lowers what today shows, never what the athlete has worked up to (document 13 §4).
+  if (ctx.deload && stateLoad !== undefined) {
+    const lighter = deloadLoad(
+      stateLoad,
+      {
+        mode: exercise.stepMode,
+        ...(exercise.stepKg !== undefined ? { kg: exercise.stepKg } : {}),
+      },
+      ctx.input.athlete.rounding,
+    );
+    if (lighter !== undefined) return { loadKg: lighter, source: 'laka nedelja, −10%' };
+  }
   if (cap !== undefined) {
     // Document 09 §10: the first sessions back never go above a fraction of the pre-pain load.
     // The ceiling is rounded **down** to a weight the equipment can actually make.

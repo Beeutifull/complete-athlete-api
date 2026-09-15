@@ -14,10 +14,17 @@ import {
   answerFollowUp,
   answerReview,
   applyPainReport,
+  assessFatigue,
   type Decision,
+  type DeloadState,
   decide,
+  deloadActive,
+  deloadExit,
+  deloadReturnLoad,
   e1rm,
+  type FatigueAssessment,
   KNEE_RED_FLAG_QUESTIONS,
+  type LiftSession,
   type LiveSafety,
   loadsJoint,
   type PainClass,
@@ -79,6 +86,17 @@ export interface TodayResult {
   aerobic: AerobicWeekView | null;
   /** Questions the athlete owes an answer to today (document 09 §3.1, §4.4). */
   painQuestions: PainQuestion[];
+  /** Today's fatigue reading and any deload it proposed (document 13 §3, §4). */
+  fatigue: FatigueView | null;
+}
+
+export interface FatigueView {
+  score: number;
+  level: number;
+  signals: string[];
+  message: string;
+  /** The open deload, when the engine proposed one or the athlete accepted it. */
+  deload: DeloadState | null;
 }
 
 export interface AerobicWeekView {
@@ -89,6 +107,10 @@ export interface AerobicWeekView {
 }
 
 const STRENGTH_TYPES = new Set(['STRENGTH', 'HYPERTROPHY', 'CALISTHENICS']);
+/** Sections whose sets the fatigue signals read; warmups and cooldowns say nothing about load. */
+const STRENGTH_SECTIONS = new Set(['MAIN_STRENGTH', 'ACCESSORY', 'CALISTHENICS', 'SKILL']);
+/** A deload proposal may be pushed back by this many days (document 13 §4). */
+const DELOAD_DEFER_DAYS = 3;
 
 /**
  * GET /athletes/:id/workouts/today (document 15 §5–§6, 07 §2). Reads: athlete (access), active
@@ -169,6 +191,109 @@ export function workoutService(
     return { ...state, aerobic: { week: weekIndex, minutes, history } };
   }
 
+  /**
+   * Gathers what the fatigue signals read and runs them (document 13 §2–§3). The queries are one
+   * round trip over a 28-day window; the judgement itself is a pure function in the engine.
+   */
+  async function assessAthleteFatigue(
+    athleteId: string,
+    state: AssignmentState,
+    today: string,
+    strengthSessions: ReadonlySet<string>,
+  ): Promise<{ assessment: FatigueAssessment; checkInScores: number[] }> {
+    const rows = await repo.fatigueRows(athleteId, addDays(today, -28));
+
+    // One entry per (day, exercise): the signals compare sessions, not sets.
+    const bySession = new Map<string, LiftSession>();
+    const rpesPerSession = new Map<string, number[]>();
+    for (const row of rows.sets) {
+      if (!STRENGTH_SECTIONS.has(row.sectionType)) continue;
+      if (row.actualReps === null && !row.completed) continue;
+      const key = `${row.date}:${row.exerciseId}`;
+      const rpes = rpesPerSession.get(key) ?? [];
+      if (row.rpe !== null) rpes.push(row.rpe);
+      rpesPerSession.set(key, rpes);
+      const previous = bySession.get(key);
+      // `e1rm` throws below 1 kg, and a bodyweight set is legitimately logged at 0. Without this
+      // guard one such set would 500 the athlete's main endpoint for the next 28 days.
+      const best =
+        row.actualKg !== null && row.actualKg > 0 && row.actualReps !== null && row.rpe !== null
+          ? e1rm(row.actualKg, row.actualReps, row.rpe)
+          : null;
+      const last = state.exercises[row.exerciseId]?.last;
+      bySession.set(key, {
+        date: row.date,
+        exerciseId: row.exerciseId,
+        kg: row.actualKg ?? previous?.kg ?? 0,
+        avgRpe: rpes.length > 0 ? rpes.reduce((a, b) => a + b, 0) / rpes.length : null,
+        e1rm: best !== null ? Math.max(best, previous?.e1rm ?? 0) : (previous?.e1rm ?? null),
+        phase: row.phase,
+        ...(row.checkIn ? { readiness: readinessSignal(row.checkIn).signal } : {}),
+        main: row.sectionType === 'MAIN_STRENGTH',
+        // Matched by workout, not by date: a decision is stamped with the wall clock, while a
+        // session is keyed by the day it was planned for, and the two part ways past midnight.
+        ...(last?.workoutId === row.workoutId ? { decision: last.action } : {}),
+      });
+    }
+
+    const checkIns = rows.sessions
+      .filter((session) => session.checkIn !== null)
+      .map((session) => {
+        const c = session.checkIn as CheckIn;
+        return {
+          date: session.date,
+          score: c.sleep + c.energy + c.soreness + c.stress + c.motivation,
+          sleep: c.sleep,
+          soreness: c.soreness,
+          motivation: c.motivation,
+          pain: c.pain,
+        };
+      });
+    // Document 13 §2 counts missed **strength** sessions; a skipped Zone 2 day is not fatigue.
+    const missedStrength = rows.sessions
+      .filter(
+        (session) => session.status === 'ABANDONED' && strengthSessions.has(session.sessionId),
+      )
+      .map((session) => session.date);
+    const painDays = [
+      ...new Set([
+        ...rows.pain
+          .filter((p) => p.class !== 'NORMALAN_NAPOR' && p.class !== 'DOMS')
+          .map((p) => p.date),
+        ...checkIns.filter((c) => c.pain).map((c) => c.date),
+      ]),
+    ];
+
+    const cardioRows = await repo.cardioBetween(athleteId, addDays(today, -28), today);
+    const cardio = cardioRows.map((row) => ({
+      date: row.performedOn,
+      ef: row.avgWatts !== null && row.avgHr ? row.avgWatts / row.avgHr : null,
+      driftPct: row.driftPct,
+      flagged: false,
+      modality: 'bike',
+      minutes: row.minutes,
+    }));
+
+    const assessment = assessFatigue({
+      today,
+      lifts: [...bySession.values()],
+      checkIns,
+      missedStrength,
+      cardio,
+      painDays,
+      ...(state.deload?.status === 'ACTIVE' && state.deload.level === 2 && state.deload.startedOn
+        ? { daysOnLevel2: daysBetween(state.deload.startedOn, today) }
+        : {}),
+    });
+    return {
+      assessment,
+      checkInScores: checkIns
+        .slice()
+        .sort((a, b) => (a.date < b.date ? -1 : 1))
+        .map((c) => c.score),
+    };
+  }
+
   return {
     async today(userId: string, athleteId: string, dateParam?: string): Promise<TodayResult> {
       const athlete = await access.assertAccess(userId, athleteId);
@@ -199,6 +324,7 @@ export function workoutService(
           plannedSets: 0,
           aerobic: null,
           painQuestions: [],
+          fatigue: null,
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -245,6 +371,7 @@ export function workoutService(
           plannedSets: 0,
           aerobic: null,
           painQuestions: painQuestions(readState(assignment.state).pain, date),
+          fatigue: null,
         };
       }
       let stored = readState(assignment.state);
@@ -262,6 +389,18 @@ export function workoutService(
           await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
         }
       }
+      // Document 13 §2: the signals read 7–14 day windows, so week one has nothing to read, and
+      // the reading itself moves only when a session or a check-in lands. Once a day is enough.
+      // Looking back at an earlier day is read-only: replaying an old week must not open a
+      // deload proposal today. The plan's own day may run ahead of the wall clock, so only the
+      // past is excluded, not the future.
+      const realToday = todayIn(athlete.timezone);
+      if (weekIndex > 1 && date >= realToday && stored.fatigue?.on !== date) {
+        const read = await assessAthleteFatigue(athleteId, stored, date, new Set(strength));
+        stored = withFatigue(stored, read.assessment, date);
+        stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
+        await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+      }
       const live = liveSafety(athlete, stored, exercises);
       const zone2Minutes = stateZone2Minutes(stored, weekIndex);
       const state = {
@@ -269,6 +408,7 @@ export function workoutService(
         durations: stateDurations(stored),
         skillLevels: stateSkillLevels(stored),
         returnCaps: stateReturnCaps(stored),
+        deloadActive: deloadActive(stored, date),
         ...(zone2Minutes ? { zone2Minutes } : {}),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
@@ -297,6 +437,7 @@ export function workoutService(
           plannedSets: await repo.countSets(todays.id),
           aerobic: aerobicView(stored, weekIndex),
           painQuestions: painQuestions(stored.pain, date),
+          fatigue: fatigueView(stored),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -311,6 +452,7 @@ export function workoutService(
         plannedSets: created.plannedSets,
         aerobic: aerobicView(stored, weekIndex),
         painQuestions: painQuestions(stored.pain, date),
+        fatigue: fatigueView(stored),
       };
     },
 
@@ -323,6 +465,21 @@ export function workoutService(
         ? workout // idempotent: a second start keeps the original timestamp
         : await repo.start(workoutId, checkIn ?? null, new Date());
       if (workout.startedAt && checkIn) await repo.start(workoutId, checkIn, workout.startedAt);
+      // A check-in is one of the two things that move the fatigue signals (document 13 §2), so
+      // the reading taken earlier today no longer describes the athlete.
+      if (checkIn) {
+        const assignment = await assignments.findById(workout.assignmentId);
+        if (assignment) {
+          const state = readState(assignment.state);
+          if (state.fatigue) {
+            await assignments.saveState(
+              assignment.id,
+              { ...state, fatigue: undefined },
+              ASSIGNMENT_STATE_VERSION,
+            );
+          }
+        }
+      }
       return { workout: started, readiness, sets: await repo.sets(workoutId) };
     },
 
@@ -419,6 +576,43 @@ export function workoutService(
         flag,
         ladder,
         redFlagQuestions: knee ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
+      };
+    },
+
+    /**
+     * POST /athletes/:id/deload — the athlete answers the proposal (document 13 §4). Accepting
+     * starts a seven-day window; deferring moves it up to three days, after which the proposal
+     * comes back if the signals still stand; ending it closes the window early.
+     */
+    async answerDeload(
+      userId: string,
+      athleteId: string,
+      action: 'ACCEPT' | 'DEFER' | 'END',
+    ): Promise<{ deload: DeloadState | null; message: string }> {
+      const athlete = await access.assertAccess(userId, athleteId);
+      const assignment = await assignments.active(athleteId);
+      if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
+      const state = readState(assignment.state);
+      const open = state.deload;
+      if (!open || open.status === 'DONE')
+        throw new NotFoundError('open deload for athlete', athleteId);
+      const today = todayIn(athlete.timezone);
+
+      const deload: DeloadState =
+        action === 'ACCEPT'
+          ? { ...open, status: 'ACTIVE', startedOn: today }
+          : action === 'DEFER'
+            ? { ...open, deferredTo: addDays(today, DELOAD_DEFER_DAYS) }
+            : { ...open, status: 'DONE' };
+      await assignments.saveState(assignment.id, { ...state, deload }, ASSIGNMENT_STATE_VERSION);
+      return {
+        deload: deload.status === 'DONE' ? null : deload,
+        message:
+          action === 'ACCEPT'
+            ? 'Laka nedelja kreće od sledeće sesije snage: −10% težine, manje serija, bicikl lagano.'
+            : action === 'DEFER'
+              ? `Odloženo do ${addDays(today, DELOAD_DEFER_DAYS)}. Ako signali ostanu, predlog se vraća.`
+              : 'Laka nedelja je zatvorena. Plan se vraća na 95% prethodne težine.',
       };
     },
 
@@ -666,7 +860,12 @@ export function workoutService(
         decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
       }
 
-      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      // The session that just ended moved the signals, so today's reading is stale (document 13 §2).
+      await assignments.saveState(
+        assignment.id,
+        { ...state, fatigue: undefined },
+        ASSIGNMENT_STATE_VERSION,
+      );
       const finished = await repo.finish(workoutId, at, note);
       return { workout: finished, decisions, alreadyFinished: false };
     },
@@ -929,6 +1128,101 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
       session.e1rm = estimate;
   }
   return [...byWorkout.values()];
+}
+
+/**
+ * A deload has to end on its own (document 13 §4, §5). Seven days and three check-ins at 18 or
+ * above close it, and every exercise comes back at 95% of the weight it had before — never above
+ * what the plan already had pending, so a week of rest cannot turn into a jump. Ten days without
+ * recovery escalates instead of quietly running forever.
+ */
+async function closeDeloadIfDone(
+  state: AssignmentState,
+  checkInScores: number[],
+  today: string,
+  exercises: ReadonlyMap<string, Exercise>,
+): Promise<AssignmentState> {
+  const deload = state.deload;
+  if (deload?.status !== 'ACTIVE' || !deload.startedOn) return state;
+  const days = daysBetween(deload.startedOn, today);
+  const since = checkInScores.slice(-Math.max(days, 0) || undefined);
+  const exit = deloadExit({ checkInScores: since, days });
+
+  if (exit.escalate) {
+    return { ...state, deload: { ...deload, level: 3, reason: exit.reason } };
+  }
+  if (!exit.done) return state;
+
+  const returned = { ...state.exercises };
+  for (const [id, entry] of Object.entries(returned)) {
+    if (entry.nextKg === undefined) continue;
+    const exercise = exercises.get(id);
+    if (!exercise) continue;
+    returned[id] = {
+      ...entry,
+      nextKg: deloadReturnLoad({
+        lastLiftedKg: entry.nextKg,
+        pendingKg: entry.nextKg,
+        step: {
+          mode: exercise.stepMode,
+          ...(exercise.stepKg !== undefined ? { kg: exercise.stepKg } : {}),
+        },
+      }),
+      // Document 13 §5: the week back has no programmed step; Rule A decides from the RPE.
+      freezeStepUntilWeek: undefined,
+    };
+  }
+  return {
+    ...state,
+    exercises: returned,
+    deload: { ...deload, status: 'DONE', reason: exit.reason },
+  };
+}
+
+/**
+ * Folds today's reading into the state and, at level 2 or 3, opens a deload proposal. The athlete
+ * accepts or defers it (document 13 §4); the engine never starts one behind their back, because
+ * a week of lighter work is a decision about their life, not only their training.
+ */
+function withFatigue(
+  state: AssignmentState,
+  assessment: FatigueAssessment,
+  today: string,
+): AssignmentState {
+  const next: AssignmentState = {
+    ...state,
+    fatigue: {
+      on: today,
+      score: assessment.score,
+      level: assessment.level,
+      signals: assessment.signals,
+      message: assessment.message,
+    },
+  };
+  if (assessment.level < 2) return next;
+  const open = state.deload;
+  if (open && open.status !== 'DONE') return next;
+  return {
+    ...next,
+    deload: {
+      level: assessment.level === 3 ? 3 : 2,
+      status: 'PROPOSED',
+      proposedOn: today,
+      signals: assessment.signals,
+      reason: assessment.message,
+    },
+  };
+}
+
+function fatigueView(state: AssignmentState): FatigueView | null {
+  if (!state.fatigue) return null;
+  return {
+    score: state.fatigue.score,
+    level: state.fatigue.level,
+    signals: state.fatigue.signals,
+    message: state.fatigue.message,
+    deload: state.deload && state.deload.status !== 'DONE' ? state.deload : null,
+  };
 }
 
 /** The weekly Zone 2 decision for `week`, when the rule made one (document 06 §7, §11). */
