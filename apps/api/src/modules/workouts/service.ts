@@ -1,5 +1,6 @@
 import type {
   CheckIn,
+  Exercise,
   ParameterValues,
   ProgramTemplate,
   ResolvedSession,
@@ -19,6 +20,7 @@ import {
   type PainClass,
   type PainFlag,
   painfulExerciseIds,
+  painfulJoints,
   type ReadinessResult,
   type RedFlag,
   raiseRedFlag,
@@ -244,7 +246,7 @@ export function workoutService(
           await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
         }
       }
-      const live = liveSafety(athlete, stored);
+      const live = liveSafety(athlete, stored, exercises);
       const zone2Minutes = stateZone2Minutes(stored, weekIndex);
       const state = {
         loads: stateLoads(stored),
@@ -441,7 +443,7 @@ export function workoutService(
             durations: stateDurations(state),
             skillLevels: stateSkillLevels(state),
           },
-          live: liveSafety(athlete, state),
+          live: liveSafety(athlete, state, exercises),
         },
       });
 
@@ -449,7 +451,7 @@ export function workoutService(
       // pain reported during this session, plus flags still standing from earlier ones
       const painful = new Set([
         ...(await repo.painExerciseIds(workoutId)),
-        ...painfulExerciseIds(state),
+        ...painfulExerciseIds(state, exercises.values()),
       ]);
       const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
       const parameterValues = assignment.parameterValues as ParameterValues;
@@ -855,11 +857,17 @@ export function locateWeek(
  * athlete profile, pain and red flags from the assignment state. Progression parameters stay
  * frozen in the assignment; only these move.
  */
-function liveSafety(athlete: AthleteRow, state: AssignmentState): LiveSafety {
+function liveSafety(
+  athlete: AthleteRow,
+  state: AssignmentState,
+  exercises?: ReadonlyMap<string, Exercise>,
+): LiveSafety {
   return {
     restrictions: athlete.profile.restrictions,
     clinicianClearance: athlete.profile.clinicianClearance,
-    painfulExerciseIds: [...painfulExerciseIds(state)],
+    // The library turns a flag on a joint into the list of exercises that load it (document 09 §3).
+    painfulExerciseIds: [...painfulExerciseIds(state, exercises?.values())],
+    painJoints: painfulJoints(state),
     redFlagJoints: activeRedFlagJoints(state),
   };
 }

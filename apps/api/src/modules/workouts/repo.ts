@@ -312,6 +312,9 @@ export function plannedSetRows(workoutId: string, session: ResolvedSession) {
           setIndex,
           sectionType: section.type,
           exerciseId: slot.exerciseId,
+          // A substitution keeps the exercise the plan asked for, so history stays on the slot
+          // and the engine knows what to go back to (document 09 §7).
+          plannedExerciseId: slot.substitutedFor ?? null,
           variant: slot.variant ?? null,
           plannedReps: reps ?? null,
           plannedKg: slot.loadKg ?? null,
