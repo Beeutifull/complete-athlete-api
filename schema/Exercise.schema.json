@@ -145,6 +145,22 @@
     "bodyweight": {
       "type": "boolean"
     },
+    "loadedJoints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "knee",
+          "hip",
+          "low_back",
+          "shoulder",
+          "elbow",
+          "wrist",
+          "ankle"
+        ]
+      }
+    },
     "skill": {
       "type": "boolean"
     },

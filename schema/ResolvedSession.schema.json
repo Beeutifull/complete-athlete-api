@@ -204,6 +204,16 @@
                 "painFlag": {
                   "type": "boolean"
                 },
+                "substitutedFor": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                },
+                "substitutionNote": {
+                  "type": "string"
+                },
+                "rampFromScratch": {
+                  "type": "boolean"
+                },
                 "alternatives": {
                   "type": "array",
                   "items": {
