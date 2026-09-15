@@ -168,7 +168,7 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   // A GATED exercise never reaches an ACL-restricted athlete on its own (document 10 §1). An open
   // gate **is** that exception, and only for the exercises that gate itself unlocks: everything
   // else stays behind the same wall.
-  ctx.gateUnlocked = unlockedExercises(input.template.gates ?? [], open);
+  ctx.gateUnlocked = unlockedExercises(input.template.gates ?? [], open, planWeek);
 
   const sections: ResolvedSection[] = gated.sections.map((section, sectionIndex) => {
     if (section.ref !== undefined) {
@@ -241,10 +241,13 @@ export function absolutePlanWeek(
 export function unlockedExercises(
   gates: readonly Gate[],
   openGates: ReadonlySet<string>,
+  planWeek: number,
 ): Set<string> {
   const ids = new Set<string>();
   for (const gate of gates) {
-    if (!openGates.has(gate.id)) continue;
+    // The same floor the effects respect: a gate open today does not unlock anything in a week
+    // the athlete has already trained and is only looking back at.
+    if (!openGates.has(gate.id) || planWeek < gate.notBeforeWeek) continue;
     for (const addition of gate.unlocks?.add ?? []) ids.add(addition.slot.exerciseId);
     if (gate.unlocks?.replace) ids.add(gate.unlocks.replace.with.exerciseId);
   }

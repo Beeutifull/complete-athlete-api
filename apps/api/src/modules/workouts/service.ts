@@ -407,10 +407,10 @@ export function workoutService(
       // it one week back so the last week of the phase runs again. Gates read the calendar (eight
       // weeks of aerobic base stay eight weeks), the plan reads the plan week.
       const calendarWeek = Math.floor(dayOffset / 7) + 1;
-      let weekIndex = planWeekAt(
-        calendarWeek,
-        repeatedWeeks(readState(assignment.state).phase?.checks),
-      );
+      // Read once: `readState` rebuilds the whole object, and this endpoint is the one the app
+      // opens on every screen.
+      const saved = readState(assignment.state);
+      let weekIndex = planWeekAt(calendarWeek, repeatedWeeks(saved.phase?.checks));
       let located = locateWeek(template, weekIndex);
       const weekStart = addDays(assignment.startDate, (calendarWeek - 1) * 7);
       const weekEnd = addDays(weekStart, 6);
@@ -435,7 +435,7 @@ export function workoutService(
       if (located.kind !== 'TRAINING') {
         return {
           date,
-          week: weekView(readState(assignment.state)),
+          week: weekView(saved),
           schedule: null,
           workout: null,
           session: null,
@@ -443,13 +443,9 @@ export function workoutService(
           aerobic: null,
           painQuestions: [],
           fatigue: null,
-          gates: readState(assignment.state).gateStatus ?? [],
-          reminders: remindersFor(readState(assignment.state)),
-          phase: phaseView(
-            readState(assignment.state),
-            weekIndex,
-            repeatedNow(readState(assignment.state)),
-          ),
+          gates: saved.gateStatus ?? [],
+          reminders: remindersFor(saved),
+          phase: phaseView(saved, weekIndex, repeatedNow(saved)),
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -489,24 +485,20 @@ export function workoutService(
       if (!sessionId) {
         return {
           date,
-          week: weekView(readState(assignment.state)),
+          week: weekView(saved),
           schedule,
           workout: null,
           session: null,
           plannedSets: 0,
           aerobic: null,
-          painQuestions: painQuestions(readState(assignment.state).pain, date),
+          painQuestions: painQuestions(saved.pain, date),
           fatigue: null,
-          gates: readState(assignment.state).gateStatus ?? [],
-          reminders: remindersFor(readState(assignment.state)),
-          phase: phaseView(
-            readState(assignment.state),
-            weekIndex,
-            repeatedNow(readState(assignment.state)),
-          ),
+          gates: saved.gateStatus ?? [],
+          reminders: remindersFor(saved),
+          phase: phaseView(saved, weekIndex, repeatedNow(saved)),
         };
       }
-      let stored = readState(assignment.state);
+      let stored = saved;
       // Judged and written only for the athlete's actual day. `?date=` is a window into another
       // day of the plan: replaying an old week must not open a deload proposal, and asking for a
       // date nine weeks ahead must not open a gate that is nine weeks away. The pass also re-runs
@@ -535,7 +527,7 @@ export function workoutService(
             : undefined,
         });
         // Document 08 §3: at the end of a phase the four conditions decide whether the plan
-        // moves on. The decision is recorded here; repeating the week itself is the next step.
+        // moves on, or repeats the week it was judging.
         stored = checkPhase(stored, read.metrics, weekIndex, calendarWeek, date);
         // Document 08 §4: gates are decided from history, never from the calendar alone.
         const gates = evaluateGates(template.gates as GateSpec[], {
