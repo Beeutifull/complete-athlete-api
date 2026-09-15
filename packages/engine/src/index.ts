@@ -28,6 +28,7 @@ export * from './rts.js';
 export * from './rules/rule-a.js';
 export * from './rules/rule-b.js';
 export * from './rules/rule-c.js';
+export * from './rules/rule-d.js';
 export * from './rules/rule-e.js';
 export * from './rules/rule-f.js';
 export * from './schedule.js';

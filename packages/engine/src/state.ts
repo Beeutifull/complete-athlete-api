@@ -27,6 +27,23 @@ export interface ExerciseState {
   targetDuration?: number | undefined;
 }
 
+export interface AerobicState {
+  /** Plan week the dose below applies to; the rule runs once per week. */
+  week: number;
+  /** Minutes per session id for that week. */
+  minutes: Record<string, number>;
+  /** What the rule saw in the week it decided on, for the athlete's trend. */
+  history?: {
+    week: number;
+    total: number;
+    completed: number;
+    inZonePct: number | null;
+    ef: number | null;
+    action: string;
+    reason: string;
+  }[];
+}
+
 export interface AssignmentState {
   version: number;
   exercises: Record<string, ExerciseState>;
@@ -36,6 +53,8 @@ export interface AssignmentState {
   redFlags?: Record<string, RedFlag> | undefined;
   /** Level and test counters per skill ladder (document 06 §8, document 11 §8). */
   skills?: Record<string, SkillState> | undefined;
+  /** Zone 2 dose the weekly rule allowed, and what it saw (document 06 §7). */
+  aerobic?: AerobicState | undefined;
   /** Gates opened so far (document 08 §4); phase 4 fills this. */
   openGates?: string[] | undefined;
   /** Equipment the gym is missing right now, from the athlete's answer. */
@@ -59,11 +78,20 @@ export function readState(raw: unknown): AssignmentState {
     version: ASSIGNMENT_STATE_VERSION,
     exercises,
     ...(s.skills ? { skills: s.skills } : {}),
+    ...(s.aerobic ? { aerobic: s.aerobic } : {}),
     ...(s.pain ? { pain: s.pain } : {}),
     ...(s.redFlags ? { redFlags: s.redFlags } : {}),
     ...(s.openGates ? { openGates: s.openGates } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
+}
+
+/** Zone 2 minutes the weekly rule allowed for `week`, or none when it has not decided on it. */
+export function stateZone2Minutes(
+  state: AssignmentState,
+  week: number,
+): Record<string, number> | undefined {
+  return state.aerobic?.week === week ? state.aerobic.minutes : undefined;
 }
 
 /** Duration targets for `resolveSession`: `{ exerciseId: seconds | metres }`. */

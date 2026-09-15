@@ -46,6 +46,7 @@ export interface WorkoutRepo {
     minutes: number;
     avgHr?: number | undefined;
     maxHr?: number | undefined;
+    minutesInZone?: number | undefined;
     hrFirstHalf?: number | undefined;
     hrSecondHalf?: number | undefined;
     distanceM?: number | undefined;
@@ -53,6 +54,8 @@ export interface WorkoutRepo {
     rpe?: number | undefined;
     note?: string | undefined;
   }): Promise<{ id: string }>;
+  /** Zone 2 sessions logged in a date range, for the weekly aerobic decision (document 06 §7). */
+  cardioBetween(athleteId: string, from: string, to: string): Promise<CardioRow[]>;
   insertPain(row: {
     athleteId: string;
     workoutId: string;
@@ -204,6 +207,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           minutes: row.minutes,
           avgHr: row.avgHr ?? null,
           maxHr: row.maxHr ?? null,
+          minutesInZone: row.minutesInZone ?? null,
           hrFirstHalf: row.hrFirstHalf ?? null,
           hrSecondHalf: row.hrSecondHalf ?? null,
           distanceM: row.distanceM ?? null,
@@ -214,6 +218,26 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         .returning({ id: cardioLogs.id });
       if (!inserted) throw new Error('insert cardio_logs returned nothing');
       return inserted;
+    },
+    async cardioBetween(athleteId, from, to) {
+      return db
+        .select({
+          minutes: cardioLogs.minutes,
+          avgHr: cardioLogs.avgHr,
+          minutesInZone: cardioLogs.minutesInZone,
+          rpe: cardioLogs.rpe,
+          avgWatts: cardioLogs.avgWatts,
+          performedOn: cardioLogs.performedOn,
+        })
+        .from(cardioLogs)
+        .where(
+          and(
+            eq(cardioLogs.athleteId, athleteId),
+            gte(cardioLogs.performedOn, from),
+            lte(cardioLogs.performedOn, to),
+          ),
+        )
+        .orderBy(cardioLogs.performedOn);
     },
     async insertPain(row) {
       const [inserted] = await db
@@ -302,6 +326,15 @@ export function plannedSetRows(workoutId: string, session: ResolvedSession) {
 }
 
 // ---------------------------------------------------------------- COM-35: the training loop
+
+export interface CardioRow {
+  minutes: number;
+  avgHr: number | null;
+  minutesInZone: number | null;
+  rpe: number | null;
+  avgWatts: number | null;
+  performedOn: string;
+}
 
 export interface SetRow {
   id: string;

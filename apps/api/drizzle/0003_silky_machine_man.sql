@@ -1,0 +1,1 @@
+ALTER TABLE "cardio_logs" ADD COLUMN "minutes_in_zone" smallint;
