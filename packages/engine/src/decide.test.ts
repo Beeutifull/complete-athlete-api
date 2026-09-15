@@ -117,6 +117,30 @@ describe('decide order (document 06 §3)', () => {
     expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 45 });
   });
 
+  it('a carry takes its metres from the state too', () => {
+    const d = decide({
+      ...base,
+      rule: {
+        type: 'duration_progression',
+        targetMeters: 30,
+        stepMeters: 10,
+        sets: 3,
+        maxRpe: 8,
+        maxMeters: 60,
+      },
+      session: {
+        ...base.session,
+        targetDuration: 40,
+        sets: [
+          { reps: 1, meters: 40, rpe: 7 },
+          { reps: 1, meters: 40, rpe: 7 },
+          { reps: 1, meters: 40, rpe: 7 },
+        ],
+      },
+    });
+    expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 50 });
+  });
+
   it('routes skill_level to Rule E when the ladder is loaded (document 06 §8)', () => {
     const ladder = [
       {
@@ -147,6 +171,36 @@ describe('decide order (document 06 §3)', () => {
       },
     });
     expect(d).toMatchObject({ action: 'INCREASE', targetDuration: 25, nextSkillLevel: 1 });
+  });
+
+  it('a REDUCED check-in cancels the level test when the caller says nothing', () => {
+    const ladder = [
+      {
+        levelId: 1,
+        name: 'Dead hang do 30 s',
+        exerciseId: 'dead_hang',
+        entry: { kind: 'none' } as const,
+        exit: { kind: 'seconds', value: 30 } as const,
+        work: { sets: 3, seconds: 15, stepSeconds: 5 },
+        workRule: 'duration_progression',
+      },
+    ];
+    const d = decide({
+      ...base,
+      readiness: 'REDUCED',
+      rule: { type: 'skill_level', skillId: 'hang' },
+      skill: { ladder, state: { level: 1, sessionsOnLevel: 4 }, weekIndex: 3 },
+      session: {
+        ...base.session,
+        sets: [
+          { reps: 1, seconds: 30, rpe: 7 },
+          { reps: 1, seconds: 30, rpe: 7 },
+          { reps: 1, seconds: 30, rpe: 7 },
+        ],
+      },
+    });
+    expect(d.skillTest).toBeUndefined();
+    expect(d.volumeFactorToday).toBe(0.7);
   });
 
   it('skill_level without a loaded ladder defers instead of guessing', () => {
