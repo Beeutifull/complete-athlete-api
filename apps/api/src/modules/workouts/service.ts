@@ -11,29 +11,41 @@ import {
   type AssignmentState,
   activeRedFlagJoints,
   aerobicWeek,
+  answerFollowUp,
+  answerReview,
   applyPainReport,
   type Decision,
   decide,
   e1rm,
   KNEE_RED_FLAG_QUESTIONS,
   type LiveSafety,
+  loadsJoint,
   type PainClass,
   type PainFlag,
+  type PainFollowUpAnswer,
+  type PainLadderStep,
+  type PainQuestion,
+  type PainReturnPlan,
   painfulExerciseIds,
   painfulJoints,
+  painLadderStep,
+  painQuestions,
   type ReadinessResult,
   type RedFlag,
   raiseRedFlag,
   readinessSignal,
   readState,
   recordDecision,
+  rememberWorkingLoad,
   resolveDetailed,
   resolveSession,
   type SkillLadderSpec,
   type SlotRule,
   scheduleWeek,
+  startPainReturn,
   stateDurations,
   stateLoads,
+  stateReturnCaps,
   stateSkillLevels,
   stateZone2Minutes,
   type WeekSchedule,
@@ -65,6 +77,8 @@ export interface TodayResult {
    * is exactly what document 06 §11 asks us to avoid.
    */
   aerobic: AerobicWeekView | null;
+  /** Questions the athlete owes an answer to today (document 09 §3.1, §4.4). */
+  painQuestions: PainQuestion[];
 }
 
 export interface AerobicWeekView {
@@ -184,6 +198,7 @@ export function workoutService(
           session: null,
           plannedSets: 0,
           aerobic: null,
+          painQuestions: [],
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -229,6 +244,7 @@ export function workoutService(
           session: null,
           plannedSets: 0,
           aerobic: null,
+          painQuestions: painQuestions(readState(assignment.state).pain, date),
         };
       }
       let stored = readState(assignment.state);
@@ -252,6 +268,7 @@ export function workoutService(
         loads: stateLoads(stored),
         durations: stateDurations(stored),
         skillLevels: stateSkillLevels(stored),
+        returnCaps: stateReturnCaps(stored),
         ...(zone2Minutes ? { zone2Minutes } : {}),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
@@ -279,6 +296,7 @@ export function workoutService(
           session,
           plannedSets: await repo.countSets(todays.id),
           aerobic: aerobicView(stored, weekIndex),
+          painQuestions: painQuestions(stored.pain, date),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -292,6 +310,7 @@ export function workoutService(
         session,
         plannedSets: created.plannedSets,
         aerobic: aerobicView(stored, weekIndex),
+        painQuestions: painQuestions(stored.pain, date),
       };
     },
 
@@ -347,9 +366,30 @@ export function workoutService(
       const workout = await load(userId, workoutId);
       const assignment = await assignments.findById(workout.assignmentId);
       if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
+      // The ladder takes one step per set, so this report's step is decided by the ones before it.
+      const stepsTaken = await repo.painReportCount(workoutId, body.joint);
       const inserted = await repo.insertPain({ athleteId: workout.athleteId, workoutId, ...body });
 
-      const state = readState(assignment.state);
+      const exercises = await content.exercises();
+      const exercise = body.exerciseId ? exercises.get(body.exerciseId) : undefined;
+      const currentKg = body.exerciseId
+        ? await repo.lastLoggedKg(workoutId, body.exerciseId)
+        : undefined;
+      const ladder = painLadderStep({
+        class: body.class as PainClass,
+        severity: body.severity,
+        joint: body.joint,
+        stepsTaken,
+        ...(currentKg !== undefined && currentKg !== null ? { currentKg } : {}),
+        ...(exercise ? { step: { mode: exercise.stepMode, kg: exercise.stepKg } } : {}),
+        ...(exercise ? { pattern: exercise.pattern } : {}),
+      });
+
+      let state = readState(assignment.state);
+      // The load that hurt is the last working weight the return of document 09 §10 comes back to.
+      if (body.exerciseId && currentKg !== undefined && currentKg !== null && currentKg > 0) {
+        state = rememberWorkingLoad(state, body.exerciseId, currentKg);
+      }
       const flag = applyPainReport(state.pain?.[body.joint], {
         joint: body.joint,
         class: body.class as PainClass,
@@ -357,18 +397,58 @@ export function workoutService(
         ...(body.exerciseId ? { exerciseId: body.exerciseId } : {}),
         on: workout.plannedOn,
       });
-      if (flag) {
-        await assignments.saveState(
-          assignment.id,
-          { ...state, pain: { ...state.pain, [body.joint]: flag } },
-          ASSIGNMENT_STATE_VERSION,
-        );
-      }
+      if (flag) state = { ...state, pain: { ...state.pain, [body.joint]: flag } };
+      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
       const knee = body.joint.startsWith('knee');
       return {
         id: inserted.id,
         flag,
-        redFlagQuestions: knee ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
+        ladder,
+        // Document 09 §9.6: the knee gets the five questions on every report, not only the first.
+        redFlagQuestions:
+          knee && ladder.askRedFlags ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
+      };
+    },
+
+    /**
+     * POST /athletes/:id/pain/:joint/answer — the 24–48 h question and the seven-day review
+     * (document 09 §3.1, §4.4). A quiet joint clears the flag and starts the return of §10;
+     * a joint that still hurts moves the escalation counter.
+     */
+    async answerPainQuestion(
+      userId: string,
+      athleteId: string,
+      joint: string,
+      answer: string,
+    ): Promise<PainAnswerView> {
+      await access.assertAccess(userId, athleteId);
+      const assignment = await assignments.active(athleteId);
+      if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
+      const athlete = await access.assertAccess(userId, athleteId);
+      let state = readState(assignment.state);
+      const flag = state.pain?.[joint];
+      if (!flag) throw new NotFoundError('pain flag for joint', joint);
+      const today = todayIn(athlete.timezone);
+
+      const result =
+        flag.status === 'PENDING'
+          ? answerFollowUp(flag, answer as PainFollowUpAnswer, today)
+          : answerReview(flag, answer === 'YES', today);
+
+      state = { ...state, pain: { ...state.pain, [joint]: result.flag } };
+      if (result.returnPlan) {
+        const exercises = await content.exercises();
+        const covered = [...exercises.values()]
+          .filter((e) => loadsJoint(e, joint))
+          .map((e) => e.id);
+        state = startPainReturn(state, covered, result.returnPlan);
+      }
+      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      return {
+        flag: result.flag,
+        returnPlan: result.returnPlan ?? null,
+        professional: result.professional,
+        message: result.message,
       };
     },
 
@@ -442,6 +522,7 @@ export function workoutService(
             loads: stateLoads(state),
             durations: stateDurations(state),
             skillLevels: stateSkillLevels(state),
+            returnCaps: stateReturnCaps(state),
           },
           live: liveSafety(athlete, state, exercises),
         },
@@ -595,10 +676,19 @@ export interface CardioInput {
   note?: string | undefined;
 }
 
+export interface PainAnswerView {
+  flag: PainFlag;
+  returnPlan: PainReturnPlan | null;
+  professional: boolean;
+  message: string;
+}
+
 export interface PainResult {
   id: string;
   /** The joint's flag after this report; absent when the class does not raise one. */
   flag: PainFlag | undefined;
+  /** What to do with the rest of today for this joint (document 09 §3). */
+  ladder: PainLadderStep;
   /** Present for knee reports: the five questions that decide a red flag (document 09 §5). */
   redFlagQuestions?: { id: string; text: string }[] | undefined;
 }
