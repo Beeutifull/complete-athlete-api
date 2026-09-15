@@ -52,6 +52,12 @@ export const ResolvedSlot = z.object({
   aclNote: z.string().optional(),
   /** An active pain flag covers this exercise: it is shown with a warning and does not progress (document 09 §4). */
   painFlag: z.boolean().optional(),
+  /** Set when this slot is a substitution: the exercise the plan originally asked for (document 09 §7). */
+  substitutedFor: SnakeId.optional(),
+  /** Why the swap happened, in one sentence for the athlete (document 09 §6). */
+  substitutionNote: z.string().optional(),
+  /** A pain substitute trains one RPE below target and starts its load from scratch (document 09 §7). */
+  rampFromScratch: z.boolean().optional(),
   /** Substitutes the plan allows for this slot, so the app can offer a swap (document 09 §7). */
   alternatives: z.array(Alternative).optional(),
   why: z.string().optional(),

@@ -1,6 +1,7 @@
 import type { Decision } from './decision.js';
 import type { PainFlag, RedFlag } from './pain.js';
 import type { SkillState } from './rules/rule-e.js';
+import { loadsJoint } from './substitutes.js';
 
 /**
  * Engine state carried on `program_assignments.state` (docs/design/database.md §2.3).
@@ -203,14 +204,35 @@ function foldSkill(state: AssignmentState, decision: Decision, weekIndex: number
   return { ...state, skills: { ...state.skills, [skillId]: skill } };
 }
 
-/** Exercises that currently carry an ACTIVE pain flag, across joints. */
-export function painfulExerciseIds(state: AssignmentState): Set<string> {
+/**
+ * Exercises a pain flag covers right now (document 09 §3, §4). A PENDING flag reaches only the
+ * exercise the pain was reported on, because one report is not yet a pattern. An ACTIVE flag
+ * reaches **every exercise that loads the joint**: pain on the squat in session A and on the
+ * step-down in C is one knee, not two exercises (document 09 §9.5).
+ */
+export function painfulExerciseIds(
+  state: AssignmentState,
+  exercises?: Iterable<{ id: string; loadedJoints: readonly string[] }>,
+): Set<string> {
   const ids = new Set<string>();
+  const joints = painfulJoints(state);
   for (const flag of Object.values(state.pain ?? {})) {
-    if (flag.status === 'ACTIVE' || flag.status === 'PENDING')
+    if (flag.status === 'ACTIVE' || flag.status === 'REVIEW' || flag.status === 'PENDING')
       for (const id of flag.exerciseIds) ids.add(id);
   }
+  if (joints.length > 0) {
+    for (const exercise of exercises ?? []) {
+      if (joints.some((joint) => loadsJoint(exercise, joint))) ids.add(exercise.id);
+    }
+  }
   return ids;
+}
+
+/** Joints whose flag is ACTIVE or in review: their reach is the whole joint (document 09 §4). */
+export function painfulJoints(state: AssignmentState): string[] {
+  return Object.values(state.pain ?? {})
+    .filter((flag) => flag.status === 'ACTIVE' || flag.status === 'REVIEW')
+    .map((flag) => flag.joint);
 }
 
 /** Joints whose red flag still stands. */

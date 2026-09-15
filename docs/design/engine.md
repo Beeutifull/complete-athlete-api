@@ -238,3 +238,38 @@ Status: implementirano 2026-09-15. Ovo je poslednji tip pravila koji Blok 1 kori
 - Sve četiri kočnice: manje od dve trećine sesija, RPE iznad 4, nijedan puls, manje od 60% u zoni.
 - Na pravoj bazi kroz četiri nedelje: nedelja bez ijednog kardio zapisa drži dozu na 70 min iako plan traži 80,
   a sledeća čista nedelja je vraća na rampu.
+
+---
+
+# Engine faza 2, prvi deo (COM-50): `loadedJoints` i izbor supstituta
+
+Status: implementirano 2026-09-15. Lestvica u sesiji, pravilo 24–48 h i povratak iz supstitucije
+idu u COM-53.
+
+## 17. Moduli
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `substitutes.ts` | `chooseSubstitute(input)`, `loadsJoint(exercise, joint)`, `jointKey(joint)`, `repRangeOf(dose)` | 09 §7, §8 |
+| `state.ts` | `painfulExerciseIds(state, exercises)` sada širi flag po zglobu; `painfulJoints(state)` | 09 §3, §4 |
+
+## 18. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | `loadedJoints` je **eksplicitan podatak u biblioteci**, ne heuristika u kodu | Bezbednosno polje mora da bude vidljivo i proverivo u YAML-u. Heuristika po obrascu greši baš tamo gde je najskuplje: hip thrust i RDL ne opterećuju koleno, a baš su oni zamena za bolno koleno (dokument 09 §9.2). Popunjeno za svih 100 vežbi koje nisu drill, uz pravilo u šemi koje prazno polje odbija. |
+| 2 | Zglobovi u biblioteci su **bez strane** (`knee`), prijave bola sa stranom (`knee_l`) | Vežba ne zna koje koleno boli. `jointKey` skida stranu kad se sretnu. |
+| 3 | Drill nema zglobove | Pokretanje zgloba kroz opseg nije opterećenje, a warmup je ono što bolan zglob drži upotrebljivim. Crvena zastavica, koja je jači signal, i dalje briše i drillove po obrascu. |
+| 4 | PENDING flag doseže samo prijavljenu vežbu, ACTIVE ceo zglob | Jedna prijava nije obrazac (dokument 09 §3.2). Od druge, bol na čučnju u A i na step-downu u C je jedno koleno, ne dve vežbe (§9.5). |
+| 5 | Supstitut je **aktivan u sesiji**, ne samo ponuđen | Dokument 09 §4.2. Ranije je slot bio samo označen, pa je atleta sa aktivnim flagom i dalje video vežbu koja ga boli. |
+| 6 | Bol sme na zamenu „u nuždi", ali tek kad ništa bolje ne izbegava zglob | §7 nudi samo PUNA → DELIMIČNA, ali §9.2 kao zamenu za bolno koleno imenuje baš RDL, koji je u tabeli §8 ocenjen U NUŽDI. Odbiti nuždu značilo bi ostaviti bolan čučanj bez zamene, što je gore od nedelju dana hinge rada. |
+| 7 | Supstitut koji sesija **već sadrži** ne pravi drugi slot nego dodaje seriju postojećem | Dokument 09 §8 piše „RDL +1 serija" upravo zato što sesija A već trenira RDL. Bez ovoga bi atleta video istu vežbu dvaput, jednu na rampi a drugu u progresiji. |
+| 8 | Težina se čita po **stvarno izvedenoj** vežbi, ne po onoj koju plan imenuje | Ranije je `resolveLoad` gledao `slot.exerciseId`, pa bi supstitut nasledio e1RM originala. Dokument 09 §7: „Resetuje se težina. e1RM se ne prenosi, nikad." |
+| 9 | Delimična zamena kojoj težina ne skalira menja tip pravila | Goblet čučanj ne nosi +5 kg šipke, pa progresiju preuzimaju ponavljanja (dokument 09 §8). Opseg dolazi iz `defaultReps` biblioteke, ne iz konstante. |
+
+## 19. Testovi
+
+- Tabela iz dokumenta 09 §8 kroz `chooseSubstitute`: puna pre delimične pre nužde, filter po zglobu,
+  po opremi, po ACL klasi; nedostupna oprema sale (`rings`) se ne nudi.
+- Na pravoj bazi: dve prijave bola u kolenu dižu flag na ACTIVE, sledeća sesija A pokazuje RDL sa
+  tri serije umesto dve i bez čučnja, a `exercise_sets.planned_exercise_id` pamti da je plan tražio čučanj.

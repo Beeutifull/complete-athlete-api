@@ -14,6 +14,7 @@ const backSquat = {
   unilateral: false,
   bodyweight: false,
   skill: false,
+  loadedJoints: ['knee', 'hip', 'ankle', 'low_back'],
   defaultReps: '6',
   progressionType: 'rpe_based',
   stepMode: 'kg',
@@ -26,6 +27,19 @@ const backSquat = {
   mistakes: ['pete se odižu', 'odskok sa dna'],
   why: 'glavni obrazac maksimalne snage donjeg dela',
 };
+
+describe('loadedJoints (dokument 09 §3)', () => {
+  it('requires at least one joint on an exercise that is not a drill', () => {
+    const { loadedJoints: _omitted, ...withoutJoints } = backSquat;
+    expect(Exercise.safeParse(withoutJoints).success).toBe(false);
+  });
+
+  it('lets a drill carry none: moving a joint is not loading it', () => {
+    const { loadedJoints: _omitted, ...withoutJoints } = backSquat;
+    const drill = { ...withoutJoints, id: 'bodyweight_squat', drill: true };
+    expect(Exercise.safeParse(drill).success).toBe(true);
+  });
+});
 
 describe('enums', () => {
   it('lists the 15 movement patterns from the spec', () => {

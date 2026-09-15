@@ -3,6 +3,7 @@ import {
   AclClass,
   DoseString,
   Equipment,
+  Joint,
   Muscle,
   Pattern,
   ProgressionType,
@@ -27,6 +28,12 @@ export const Exercise = z
     equipment: z.array(Equipment).min(1),
     unilateral: z.boolean(),
     bodyweight: z.boolean(),
+    /**
+     * Joints this exercise loads (document 09 §3). A pain flag on a joint reaches every exercise
+     * that loads it, not only the one the pain was reported on. Drills carry none: moving a joint
+     * through its range is not loading it, and the warmup is what keeps a sore joint usable.
+     */
+    loadedJoints: z.array(Joint).default([]),
     skill: z.boolean(),
     /** Warmup / mobility drill: logged, never progressed, skipped by substitution search. */
     drill: z.boolean().default(false),
@@ -47,6 +54,13 @@ export const Exercise = z
     why: z.string().min(1),
   })
   .superRefine((exercise, ctx) => {
+    if (!exercise.drill && exercise.loadedJoints.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['loadedJoints'],
+        message: 'loadedJoints is required for every exercise that is not a drill (document 09 §3)',
+      });
+    }
     if (exercise.aclClassification !== 'SAFE' && !exercise.aclNote) {
       ctx.addIssue({
         code: 'custom',
