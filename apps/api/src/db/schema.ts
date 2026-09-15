@@ -344,6 +344,8 @@ export const cardioLogs = pgTable(
     minutes: smallint().notNull(),
     avgHr: smallint(),
     maxHr: smallint(),
+    /** Minutes inside the Zone 2 window, when the wearable reports them (document 06 §7). */
+    minutesInZone: smallint(),
     hrFirstHalf: smallint(),
     hrSecondHalf: smallint(),
     distanceM: integer(),

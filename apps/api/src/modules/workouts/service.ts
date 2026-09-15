@@ -5,9 +5,11 @@ import type {
   ResolvedSession,
 } from '@complete-athlete/domain';
 import {
+  type AerobicSession,
   ASSIGNMENT_STATE_VERSION,
   type AssignmentState,
   activeRedFlagJoints,
+  aerobicWeek,
   applyPainReport,
   type Decision,
   decide,
@@ -31,6 +33,7 @@ import {
   stateDurations,
   stateLoads,
   stateSkillLevels,
+  stateZone2Minutes,
   type WeekSchedule,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
@@ -54,6 +57,19 @@ export interface TodayResult {
   workout: WorkoutRow | null;
   session: ResolvedSession | null;
   plannedSets: number;
+  /**
+   * The weekly Zone 2 decision behind this week's minutes (document 06 §7), when the rule made
+   * one. Without it the athlete would see fewer minutes than the plan and not know why, which
+   * is exactly what document 06 §11 asks us to avoid.
+   */
+  aerobic: AerobicWeekView | null;
+}
+
+export interface AerobicWeekView {
+  /** Minutes per session id for the current week. */
+  minutes: Record<string, number>;
+  action: string;
+  reason: string;
 }
 
 const STRENGTH_TYPES = new Set(['STRENGTH', 'HYPERTROPHY', 'CALISTHENICS']);
@@ -69,6 +85,74 @@ export function workoutService(
   content: ContentCache,
   access: AthleteService,
 ) {
+  /**
+   * Rule D (document 06 §7): at the first opening of a new plan week, the week that just ended
+   * is scored and the coming week's Zone 2 dose is written into the state. Returns the new
+   * state, or undefined when there is nothing to decide (week 1, or no Zone 2 in the plan).
+   */
+  async function decideAerobicWeek(
+    state: AssignmentState,
+    input: {
+      template: ProgramTemplate;
+      weekIndex: number;
+      athleteId: string;
+      startDate: string;
+      parameterValues: ParameterValues;
+    },
+  ): Promise<AssignmentState | undefined> {
+    const { template, weekIndex } = input;
+    const nextMinutes = planZone2Minutes(template, weekIndex);
+    if (Object.keys(nextMinutes).length === 0) return undefined;
+    // Week 1 has nothing behind it: the plan stands as written and the state stays untouched,
+    // which keeps the first session of a program down to the writes it actually needs.
+    if (weekIndex <= 1) return undefined;
+    const previous = weekIndex - 1;
+    const previousMinutes =
+      state.aerobic?.week === previous
+        ? state.aerobic.minutes
+        : planZone2Minutes(template, previous);
+    if (Object.keys(previousMinutes).length === 0) {
+      return { ...state, aerobic: { ...state.aerobic, week: weekIndex, minutes: nextMinutes } };
+    }
+
+    const from = addDays(input.startDate, (previous - 1) * 7);
+    const rows = await repo.cardioBetween(input.athleteId, from, addDays(from, 6));
+    const sessions: AerobicSession[] = rows.map((r) => ({
+      minutes: r.minutes,
+      ...(r.avgHr !== null ? { avgHr: r.avgHr } : {}),
+      ...(r.minutesInZone !== null ? { minutesInZone: r.minutesInZone } : {}),
+      ...(r.rpe !== null ? { rpe: r.rpe } : {}),
+      ...(r.avgWatts !== null ? { avgWatts: r.avgWatts } : {}),
+    }));
+    const zone = input.parameterValues.zone2;
+    const outcome = aerobicWeek(
+      {
+        ...planAerobicParams(template, previous),
+        ...(zone ? { hrFloor: zone.hrFloor, hrCeiling: zone.hrCeiling } : {}),
+      },
+      {
+        sessions,
+        plannedSessions: Object.keys(previousMinutes).length,
+        previousMinutes,
+        nextMinutes,
+      },
+    );
+    const minutes = outcome.nextZone2Minutes ?? nextMinutes;
+    const history = [
+      ...(state.aerobic?.history ?? []),
+      {
+        week: previous,
+        total: Object.values(minutes).reduce((a, b) => a + b, 0),
+        completed: outcome.completed,
+        inZonePct: outcome.inZonePct,
+        ef: outcome.ef,
+        action: outcome.action,
+        reason: outcome.reason,
+      },
+    ].slice(-12);
+    return { ...state, aerobic: { week: weekIndex, minutes, history } };
+  }
+
   return {
     async today(userId: string, athleteId: string, dateParam?: string): Promise<TodayResult> {
       const athlete = await access.assertAccess(userId, athleteId);
@@ -97,6 +181,7 @@ export function workoutService(
           workout: null,
           session: null,
           plannedSets: 0,
+          aerobic: null,
         };
       }
       const block = template.blocks.find((b) => b.meta.id === located.blockId);
@@ -141,14 +226,31 @@ export function workoutService(
           workout: null,
           session: null,
           plannedSets: 0,
+          aerobic: null,
         };
       }
-      const stored = readState(assignment.state);
+      let stored = readState(assignment.state);
+      // Rule D decides on the week, so it runs once, when a new plan week first opens.
+      if (stored.aerobic?.week !== weekIndex) {
+        const decided = await decideAerobicWeek(stored, {
+          template,
+          weekIndex,
+          athleteId,
+          startDate: assignment.startDate,
+          parameterValues: assignment.parameterValues as ParameterValues,
+        });
+        if (decided) {
+          stored = decided;
+          await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+        }
+      }
       const live = liveSafety(athlete, stored);
+      const zone2Minutes = stateZone2Minutes(stored, weekIndex);
       const state = {
         loads: stateLoads(stored),
         durations: stateDurations(stored),
         skillLevels: stateSkillLevels(stored),
+        ...(zone2Minutes ? { zone2Minutes } : {}),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
       };
@@ -174,6 +276,7 @@ export function workoutService(
           workout: todays,
           session,
           plannedSets: await repo.countSets(todays.id),
+          aerobic: aerobicView(stored, weekIndex),
         };
       }
       const created = await repo.createPlanned({ athleteId, assignmentId: assignment.id, session });
@@ -186,6 +289,7 @@ export function workoutService(
         workout: created.workout,
         session,
         plannedSets: created.plannedSets,
+        aerobic: aerobicView(stored, weekIndex),
       };
     },
 
@@ -480,6 +584,7 @@ export interface CardioInput {
   slotIndex?: number | undefined;
   avgHr?: number | undefined;
   maxHr?: number | undefined;
+  minutesInZone?: number | undefined;
   hrFirstHalf?: number | undefined;
   hrSecondHalf?: number | undefined;
   distanceM?: number | undefined;
@@ -679,6 +784,50 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
       session.e1rm = estimate;
   }
   return [...byWorkout.values()];
+}
+
+/** The weekly Zone 2 decision for `week`, when the rule made one (document 06 §7, §11). */
+function aerobicView(state: AssignmentState, week: number): AerobicWeekView | null {
+  if (state.aerobic?.week !== week) return null;
+  const last = state.aerobic.history?.at(-1);
+  if (!last) return null;
+  return { minutes: state.aerobic.minutes, action: last.action, reason: last.reason };
+}
+
+/** Zone 2 minutes the plan asks for in a plan week, per session id. */
+export function planZone2Minutes(
+  template: ProgramTemplate,
+  weekIndex: number,
+): Record<string, number> {
+  const located = locateWeek(template, weekIndex);
+  if (located.kind !== 'TRAINING') return {};
+  const block = template.blocks.find((b) => b.meta.id === located.blockId);
+  const week = block?.weeks.find((w) => w.index === located.weekInBlock);
+  return { ...(week?.zone2Minutes ?? {}) };
+}
+
+/** The `aerobic_zone2` parameters the plan set, from the first Zone 2 slot that carries them. */
+export function planAerobicParams(
+  template: ProgramTemplate,
+  weekIndex: number,
+): { weeklyCapPct?: number; maxMinutesPerSession?: number; maxRpe?: number } {
+  const located = locateWeek(template, weekIndex);
+  const block = template.blocks.find((b) => b.meta.id === located.blockId);
+  for (const session of block?.sessions ?? []) {
+    for (const section of session.sections) {
+      for (const slot of section.slots ?? []) {
+        const rule = slot.progression;
+        if (rule.type === 'aerobic_zone2') {
+          return {
+            weeklyCapPct: rule.weeklyCapPct,
+            maxMinutesPerSession: rule.maxMinutesPerSession,
+            maxRpe: rule.maxRpe,
+          };
+        }
+      }
+    }
+  }
+  return {};
 }
 
 /** Plan week (1-based) → block and week within it; blocks are consecutive (document 15 §2). */

@@ -98,6 +98,14 @@ export const TodayResponse = z.object({
   /** The resolved session (document 15 §6); null on rest, assessment and completed weeks. */
   session: ResolvedSession.nullable(),
   plannedSets: z.number().int(),
+  /** Nedeljna Zone 2 odluka iza minuta ove nedelje (dokument 06 §7); null dok je pravilo nije donelo. */
+  aerobic: z
+    .object({
+      minutes: z.record(z.string(), z.number().int()),
+      action: z.string(),
+      reason: z.string(),
+    })
+    .nullable(),
 });
 
 const WorkoutParams = z.object({ id: z.uuid() });
@@ -234,6 +242,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           slotIndex: z.number().int().min(0).optional(),
           avgHr: z.number().int().min(30).max(230).optional(),
           maxHr: z.number().int().min(30).max(230).optional(),
+          /** Minutes inside the Zone 2 window, when the wearable reports them (document 06 §7). */
+          minutesInZone: z.number().int().min(0).max(600).optional(),
           hrFirstHalf: z.number().int().min(30).max(230).optional(),
           hrSecondHalf: z.number().int().min(30).max(230).optional(),
           distanceM: z.number().int().min(0).optional(),

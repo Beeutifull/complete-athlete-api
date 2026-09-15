@@ -207,3 +207,34 @@ i `skillTest`, a `DecisionAction` dve vrednosti: `PROGRESS_LEVEL` i `REGRESS_LEV
 Pravilo D (nedeljna aerobna odluka, 06 §7) ima pripremljeno mesto: `AthleteState.zone2Minutes`
 prepisuje `zone2Minutes` tabelu iz plana, a `Decision.nextZone2Minutes` prenosi rezultat. Sama
 nedeljna funkcija i njeno pozivanje na otvaranju nove nedelje idu u COM-52.
+
+---
+
+# Engine Pravilo D (COM-52): nedeljna aerobna odluka
+
+Status: implementirano 2026-09-15. Ovo je poslednji tip pravila koji Blok 1 koristi.
+
+## 14. Modul
+
+| Modul | Funkcije | Dokument |
+| -- | -- | -- |
+| `rules/rule-d.ts` | `aerobicWeek(params, week)` → odluka sa `nextZone2Minutes`, `completed`, `inZonePct`, `ef`; `distribute(total, planned, max)` | 06 §7 |
+
+## 15. Odluke
+
+| # | Odluka | Zašto |
+| -- | -- | -- |
+| 1 | **Plan predlaže rampu, pravilo je samo ograničava** | Šablon već nosi `zone2Minutes` po nedelji (60 → 70 → 80 → 90 …). Da pravilo vodi svoju dozu, imali bismo dve rampe koje se ne slažu. Ovako postoji jedan izvor oblika (šablon) i jedan izvor kočnice (engine). |
+| 2 | Osnovica za cap i za HOLD je **planirani** zbir prethodne nedelje, ne odrađeni | Doza koja je bila na snazi je ono što je aplikacija tražila. Da računamo od odrađenog, jedna propuštena sesija bi trajno spustila plan, što nije ono što dokument 06 §7 traži: tamo propuštene sesije obara `completed`, i to je već dovoljna kočnica. |
+| 3 | Vreme u zoni: `minutesInZone` sa sata ima prednost, inače sesija ulazi cela ili nikako po prosečnom pulsu | Jedan broj (prosečan puls) ne može da kaže više od toga. Sesije bez ikakvog pulsa ne ulaze u imenilac, umesto da se pogađaju; ako nijedna nema puls, odluka je HOLD sa porukom da se upiše puls. |
+| 4 | Raspodela zbira po sesijama ide po najvećem ostatku | Prosto skaliranje i zaokruživanje na 5 min mašilo bi zbir za po korak po sesiji (tri sesije → do 7,5 min). Ovako parcijale saberu tačno na dozvoljeni zbir. |
+| 5 | U nedelji 1 pravilo ne radi i **ništa ne upisuje** | Iza prve nedelje ne stoji nijedna. Bez ovoga bi prvi `GET /workouts/today` u životu programa imao upis viška, što obara budžet pisanja koji `first-slice.test.ts` čuva. |
+| 6 | Odluka se vidi u `GET /workouts/today` kao `aerobic` | Dokument 06 §11: kad pravilo spusti dozu ispod plana, atleta mora da vidi i brojku i razlog. Inače vidi manje minuta nego prošle nedelje i misli da je nazadovao. |
+| 7 | `cardio_logs.minutes_in_zone` | Nova kolona, nullable. Satovi je daju, ručni unos ne; pravilo radi i bez nje, samo grublje. |
+
+## 16. Testovi
+
+- Primer iz dokumenta 06 §7: 3 × 30 min čisto → plan traži 3 × 40, cap 15% spušta na **3 × 35**.
+- Sve četiri kočnice: manje od dve trećine sesija, RPE iznad 4, nijedan puls, manje od 60% u zoni.
+- Na pravoj bazi kroz četiri nedelje: nedelja bez ijednog kardio zapisa drži dozu na 70 min iako plan traži 80,
+  a sledeća čista nedelja je vraća na rampu.
