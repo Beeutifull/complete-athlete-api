@@ -136,10 +136,13 @@ describe('signali umora se skupljaju iz stvarnih sesija (dokument 13 §2)', () =
       deload: { status: string; level: number } | null;
     };
     expect(fatigue).not.toBeNull();
+    // sve tri pripremljene kategorije moraju stvarno da upale, ne samo jedna
     expect(fatigue.signals).toContain('P2');
-    expect(fatigue.score).toBeGreaterThanOrEqual(3);
-    expect(fatigue.level).toBeGreaterThanOrEqual(2);
-    expect(fatigue.deload).toMatchObject({ status: 'PROPOSED' });
+    expect(fatigue.signals.some((s) => s.startsWith('C'))).toBe(true);
+    expect(fatigue.signals.some((s) => s.startsWith('K'))).toBe(true);
+    expect(fatigue.score).toBe(4);
+    expect(fatigue.level).toBe(2);
+    expect(fatigue.deload).toMatchObject({ status: 'PROPOSED', level: 2 });
   });
 });
 
@@ -159,6 +162,11 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
   });
 
   it('prihvatanje spušta težinu za 10%, serije na dve trećine i RPE na 7', async () => {
+    // dan pre nego što laka nedelja krene: pun pulsni opseg iz procene
+    const beforeDay = await get(`/athletes/${athleteId}/workouts/today?date=2026-09-14`);
+    const bikeBefore = slotsOf(beforeDay.json()).find((s) => s.hr !== undefined)?.hr;
+    expect(bikeBefore).toBeDefined();
+
     const answer = await post(`/athletes/${athleteId}/deload`, { action: 'ACCEPT' });
     expect(answer.json().deload).toMatchObject({ status: 'ACTIVE' });
 
@@ -170,9 +178,11 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
     expect(squat?.sets).toBe(2);
     expect(squat?.rpeTarget?.max).toBeLessThanOrEqual(7);
 
-    // Zone 2 ostaje na dnu prozora: 110–118 za referentnog atletu
-    const bike = slots.find((s) => s.exerciseId === 'bike' && s.hr !== undefined);
+    // Zone 2 se spušta na dno prozora i sužava na osam otkucaja
+    const bike = slots.find((s) => s.hr !== undefined);
+    expect(bike?.hr?.[0]).toBe(bikeBefore?.[0]);
     expect(bike?.hr?.[1]).toBe((bike?.hr?.[0] as number) + 8);
+    expect(bike?.hr?.[1]).toBeLessThan(bikeBefore?.[1] as number);
   });
 
   it('zatvaranje lake nedelje vraća fazu iz plana', async () => {

@@ -3,6 +3,7 @@ import {
   DELOAD_EXIT_SCORE,
   deloadDecision,
   deloadExit,
+  deloadLoad,
   deloadReturnLoad,
   deloadSets,
   deloadZone2Band,
@@ -26,15 +27,24 @@ describe('deload nedelja (dokument 13 §4)', () => {
     expect(deloadZone2Band(110)).toEqual([110, 118]);
   });
 
-  it('glavno dizanje ide na 90% i zaokružuje nadole', () => {
-    // dokument 13 §9: squat 80 × 0,90 → 72,5 kg
+  it('današnja težina ide na 90% i zaokružuje se nadole', () => {
+    // 80 × 0,90 = 72; na šipci sa korakom 2,5 to je 70, ne 72,5 nagore
+    expect(deloadLoad(80, { mode: 'kg', kg: 5 })).toBe(70);
+    expect(deloadLoad(60, { mode: 'kg', kg: 2.5 })).toBe(52.5);
+    expect(deloadLoad(0, { mode: 'kg', kg: 5 })).toBeUndefined();
+    expect(deloadLoad(50, { mode: 'none' })).toBeUndefined();
+    // nikad ispod jednog koraka
+    expect(deloadLoad(2, { mode: 'kg', kg: 2.5 })).toBe(2.5);
+  });
+
+  it('odluka ne nosi novu radnu težinu, samo je pominje u poruci', () => {
     const d = deloadDecision({
       rule: { type: 'rpe_based', targetRpe: [6, 7], stepKg: 5 },
       currentKg: 80,
       ...barbell,
     });
     expect(d.action).toBe('DELOAD');
-    expect(d.nextKg).toBe(72.5);
+    expect(d.nextKg).toBeUndefined();
     expect(d.reason).toContain('−10%');
   });
 
@@ -44,8 +54,8 @@ describe('deload nedelja (dokument 13 §4)', () => {
       currentKg: 50,
       step: { mode: 'pin' },
     });
-    expect(d.nextKg).toBe(50);
-    expect(d.reason).toContain('težina ostaje');
+    expect(d.nextKg).toBeUndefined();
+    expect(d.reason).toContain('težina ostaje 50');
   });
 
   it('skill nivo se u deloadu ne testira i ne može da padne', () => {
@@ -58,13 +68,14 @@ describe('deload nedelja (dokument 13 §4)', () => {
     expect(d.reason).toContain('ne testira');
   });
 
-  it('bez tega na šipci nema šta da se spusti', () => {
+  it('bez tega na šipci nema šta da se spusti, ni u poruci', () => {
     const d = deloadDecision({
       rule: { type: 'rpe_based', targetRpe: [6, 7], stepKg: 5 },
       currentKg: 0,
       step: { mode: 'none' },
     });
     expect(d.nextKg).toBeUndefined();
+    expect(d.reason).not.toContain('0 kg');
   });
 });
 

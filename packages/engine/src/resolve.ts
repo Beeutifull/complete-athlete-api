@@ -11,7 +11,7 @@ import type {
   SlotOverride,
   WeekOverride,
 } from '@complete-athlete/domain';
-import { DELOAD_MAX_RPE, deloadSets, deloadZone2Band } from './deload.js';
+import { DELOAD_MAX_RPE, deloadLoad, deloadSets, deloadZone2Band } from './deload.js';
 import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
 import { incrementFor, type RoundingOptions } from './rounding.js';
@@ -592,6 +592,18 @@ function resolveLoad(
 ): { loadKg: number | undefined; source: string | undefined } {
   const cap = ctx.input.athlete.state?.returnCaps?.[exercise.id];
   const stateLoad = ctx.input.athlete.state?.loads?.[exercise.id];
+  // A deload lowers what today shows, never what the athlete has worked up to (document 13 §4).
+  if (ctx.deload && stateLoad !== undefined) {
+    const lighter = deloadLoad(
+      stateLoad,
+      {
+        mode: exercise.stepMode,
+        ...(exercise.stepKg !== undefined ? { kg: exercise.stepKg } : {}),
+      },
+      ctx.input.athlete.rounding,
+    );
+    if (lighter !== undefined) return { loadKg: lighter, source: 'laka nedelja, −10%' };
+  }
   if (cap !== undefined) {
     // Document 09 §10: the first sessions back never go above a fraction of the pre-pain load.
     // The ceiling is rounded **down** to a weight the equipment can actually make.

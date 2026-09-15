@@ -112,9 +112,11 @@ function comparable(lifts: readonly LiftSession[]): LiftSession[] {
  * load, each step at least a full RPE above the first, with the top one at RPE 7 or higher —
  * below that the rating is noise, not fatigue (spike COM-6).
  */
-export function signalRpeCreep(lifts: readonly LiftSession[]): boolean {
+export function signalRpeCreep(lifts: readonly LiftSession[], today: string, days = 21): boolean {
   const byExercise = new Map<string, LiftSession[]>();
-  for (const session of comparable(lifts)) {
+  // Without a window, three sessions from a month ago keep the signal lit until the fourth one
+  // happens; every other signal here reads a rolling window and so must this.
+  for (const session of comparable(lifts).filter((l) => within(l.date, today, days))) {
     byExercise.set(session.exerciseId, [...(byExercise.get(session.exerciseId) ?? []), session]);
   }
   for (const sessions of byExercise.values()) {
@@ -156,7 +158,9 @@ export function signalE1rmDrop(lifts: readonly LiftSession[], today: string): bo
       })
       .map((s) => s.e1rm as number);
     if (recent.length === 0 || baseline.length === 0) continue;
-    if (Math.max(...recent) <= 0.95 * Math.max(...baseline)) return true;
+    const before = Math.max(...baseline);
+    if (before <= 0) continue;
+    if (Math.max(...recent) <= 0.95 * before) return true;
   }
   return false;
 }
@@ -174,7 +178,7 @@ export function checkInSignals(checkIns: readonly CheckInDay[], today: string): 
   }
   if (week.filter((c) => c.sleep <= 2).length >= 3) signals.push('C2');
   if (week.filter((c) => c.soreness <= 2).length >= 3) signals.push('C3');
-  const motivation = mean(week.map((c) => c.motivation));
+  const motivation = week.length >= 3 ? mean(week.map((c) => c.motivation)) : null;
   const before = mean(previous.map((c) => c.motivation));
   if (motivation !== null && motivation <= 2.5 && (before === null || motivation < before)) {
     signals.push('C4');
@@ -200,7 +204,8 @@ export function aerobicSignals(cardio: readonly AerobicDay[], today: string): st
     .sort((a, b) => parse(a.date) - parse(b.date));
   const signals: string[] = [];
   const lastTwo = clean.slice(-2);
-  if (lastTwo.length < 2) return signals;
+  // Both of them have to be recent: a pair from three weeks ago describes a month ago, not now.
+  if (lastTwo.length < 2 || !lastTwo.every((c) => within(c.date, today, 14))) return signals;
   // The two sessions under test are compared against the trend **before** them; leaving them in
   // the average would let a drop drag its own baseline down and hide itself.
   const baseline = clean.slice(0, -2);
@@ -265,7 +270,7 @@ export function assessFatigue(input: FatigueInput): FatigueAssessment {
 
   const signals: string[] = [];
   if (!thin) {
-    if (signalRpeCreep(input.lifts)) signals.push('P1');
+    if (signalRpeCreep(input.lifts, input.today)) signals.push('P1');
     if (signalTwoDecreases(input.lifts, input.today)) signals.push('P2');
     if (signalE1rmDrop(input.lifts, input.today)) signals.push('P3');
     signals.push(...checkInSignals(input.checkIns, input.today));
@@ -288,7 +293,15 @@ export function assessFatigue(input: FatigueInput): FatigueAssessment {
     0,
   );
 
-  const level = levelFor(score, categories.PAIN, input);
+  // Document 13 §3 reads only compliance and pain when the data is thin, and with its weights
+  // that caps the score at 3 — so the athlete who stopped training **because** something hurts
+  // could never reach a proposal. Missing sessions plus pain is itself the evidence.
+  const collapsed = thin && categories.COMPLIANCE && categories.PAIN;
+  const level = (
+    collapsed
+      ? Math.max(levelFor(score, categories.PAIN, input), 2)
+      : levelFor(score, categories.PAIN, input)
+  ) as FatigueLevel;
   return {
     score,
     level,

@@ -45,43 +45,66 @@ const empty: FatigueInput = {
 describe('signali performansa (dokument 13 §2)', () => {
   it('P1: RPE raste na istoj težini kroz tri sesije', () => {
     expect(
-      signalRpeCreep([
-        lift({ date: '2026-10-01', avgRpe: 7 }),
-        lift({ date: '2026-10-08', avgRpe: 8 }),
-        lift({ date: '2026-10-15', avgRpe: 8.5 }),
-      ]),
+      signalRpeCreep(
+        [
+          lift({ date: '2026-10-01', avgRpe: 7 }),
+          lift({ date: '2026-10-08', avgRpe: 8 }),
+          lift({ date: '2026-10-15', avgRpe: 8.5 }),
+        ],
+        '2026-10-17',
+      ),
     ).toBe(true);
+  });
+
+  it('P1 se gasi kad te sesije izađu iz prozora', () => {
+    const lifts = [
+      lift({ date: '2026-09-01', avgRpe: 7 }),
+      lift({ date: '2026-09-08', avgRpe: 8 }),
+      lift({ date: '2026-09-15', avgRpe: 8.5 }),
+    ];
+    expect(signalRpeCreep(lifts, '2026-09-17')).toBe(true);
+    // mesec dana kasnije te tri sesije ne opisuju današnji umor
+    expect(signalRpeCreep(lifts, '2026-10-17')).toBe(false);
   });
 
   it('P1 ne pali kad je i najviši RPE ispod 7, jer je tu ocena šum', () => {
     expect(
-      signalRpeCreep([
-        lift({ date: '2026-10-01', avgRpe: 5 }),
-        lift({ date: '2026-10-08', avgRpe: 6 }),
-        lift({ date: '2026-10-15', avgRpe: 6.5 }),
-      ]),
+      signalRpeCreep(
+        [
+          lift({ date: '2026-10-01', avgRpe: 5 }),
+          lift({ date: '2026-10-08', avgRpe: 6 }),
+          lift({ date: '2026-10-15', avgRpe: 6.5 }),
+        ],
+        '2026-10-17',
+      ),
     ).toBe(false);
   });
 
   it('P1 ne pali kad se težina menjala', () => {
     expect(
-      signalRpeCreep([
-        lift({ date: '2026-10-01', avgRpe: 7, kg: 75 }),
-        lift({ date: '2026-10-08', avgRpe: 8, kg: 80 }),
-        lift({ date: '2026-10-15', avgRpe: 9, kg: 85 }),
-      ]),
+      signalRpeCreep(
+        [
+          lift({ date: '2026-10-01', avgRpe: 7, kg: 75 }),
+          lift({ date: '2026-10-08', avgRpe: 8, kg: 80 }),
+          lift({ date: '2026-10-15', avgRpe: 9, kg: 85 }),
+        ],
+        '2026-10-17',
+      ),
     ).toBe(false);
   });
 
   it('sesije pod slabim check-inom i u deloadu ne ulaze u poređenje', () => {
     expect(
-      signalRpeCreep([
-        lift({ date: '2026-10-01', avgRpe: 7 }),
-        lift({ date: '2026-10-05', avgRpe: 9, readiness: 'REDUCED' }),
-        lift({ date: '2026-10-08', avgRpe: 8 }),
-        lift({ date: '2026-10-11', avgRpe: 9, phase: 'DELOAD' }),
-        lift({ date: '2026-10-15', avgRpe: 8.5 }),
-      ]),
+      signalRpeCreep(
+        [
+          lift({ date: '2026-10-01', avgRpe: 7 }),
+          lift({ date: '2026-10-05', avgRpe: 9, readiness: 'REDUCED' }),
+          lift({ date: '2026-10-08', avgRpe: 8 }),
+          lift({ date: '2026-10-11', avgRpe: 9, phase: 'DELOAD' }),
+          lift({ date: '2026-10-15', avgRpe: 8.5 }),
+        ],
+        '2026-10-17',
+      ),
     ).toBe(true);
   });
 
@@ -323,6 +346,17 @@ describe('nivoi i zaštitne grane (dokument 13 §3, §7)', () => {
     };
     expect(assessFatigue(base).level).toBe(2);
     expect(assessFatigue({ ...base, daysSinceLastDeload: 5 }).level).toBe(3);
+  });
+
+  it('atleta koji je stao sa treningom i koga boli dobija predlog, uprkos tankim podacima', () => {
+    const result = assessFatigue({
+      ...empty,
+      missedStrength: ['2026-10-15', '2026-10-16'],
+      painDays: ['2026-10-16', '2026-10-17'],
+    });
+    expect(result.categories.COMPLIANCE).toBe(true);
+    expect(result.categories.PAIN).toBe(true);
+    expect(result.level).toBeGreaterThanOrEqual(2);
   });
 
   it('premalo podataka: čitaju se samo izostanci i bol', () => {

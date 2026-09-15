@@ -4,7 +4,7 @@
  */
 import type { Rule } from './decide.js';
 import type { Decision } from './decision.js';
-import { incrementFor, type RoundingOptions, roundDirectional, type Step } from './rounding.js';
+import { incrementFor, type RoundingOptions, type Step } from './rounding.js';
 import { fmt } from './session.js';
 
 /** Load in a deload week, for rules that carry load (document 13 §4). */
@@ -41,33 +41,49 @@ export interface DeloadDecisionInput {
 }
 
 /**
- * What a deload week does to the next prescription of one exercise (document 13 §4). Only load
- * lives here; sets and the RPE cap belong to the session the app draws, not to the decision.
+ * Load shown in a deload week (document 13 §4): a tenth off, rounded down to something the
+ * equipment can make. Returns undefined when there is nothing to take off.
+ */
+export function deloadLoad(
+  currentKg: number,
+  step: Step,
+  rounding?: RoundingOptions | undefined,
+): number | undefined {
+  const increment = incrementFor(step, rounding);
+  if (increment === null || currentKg <= 0) return undefined;
+  const target = currentKg * DELOAD_LOAD_FACTOR;
+  // Floor, not nearest: a week meant to be 10% lighter must not come out 8% lighter.
+  const floored = Math.floor(target / increment) * increment;
+  return Number(Math.max(floored, increment).toFixed(2));
+}
+
+/**
+ * What a deload week does to one exercise (document 13 §4). **No decision writes a new working
+ * weight.** The lighter load is a property of the week, not of the athlete's progress: writing it
+ * back would make each deload session take another tenth off the one before, so a week of rest
+ * would end at 60% of where it started.
  *
- * The rules differ on purpose: a barbell lift drops 10% because that is where fatigue sits, a
- * double-progression accessory keeps its weight and loses volume, and a skill keeps its level
+ * The rules differ on purpose: a barbell lift trains lighter because that is where fatigue sits,
+ * a double-progression accessory keeps its weight and loses volume, and a skill keeps its level
  * but stops being tested, because a level is not something to lose over one tired week.
  */
 export function deloadDecision(input: DeloadDecisionInput): Decision {
   const cur = input.currentKg;
-  const increment = incrementFor(input.step, input.rounding);
 
   if (input.rule.type === 'rpe_based') {
-    const next =
-      increment === null || cur <= 0
-        ? undefined
-        : roundDirectional(cur * DELOAD_LOAD_FACTOR, cur, increment, 'down');
+    const shown = deloadLoad(cur, input.step, input.rounding);
     return {
       action: 'DELOAD',
-      ...(next !== undefined ? { nextKg: next } : {}),
-      reason: `Laka nedelja: ${fmt(next ?? cur)} kg (−10%), manje serija, RPE do ${DELOAD_MAX_RPE}. Snaga se ne gubi za 7 dana.`,
+      reason:
+        shown === undefined
+          ? `Laka nedelja: manje serija, RPE do ${DELOAD_MAX_RPE}. Snaga se ne gubi za 7 dana.`
+          : `Laka nedelja: ${fmt(shown)} kg (−10%), manje serija, RPE do ${DELOAD_MAX_RPE}. Snaga se ne gubi za 7 dana.`,
     };
   }
 
   if (input.rule.type === 'double_progression') {
     return {
       action: 'DELOAD',
-      nextKg: cur,
       reason: `Laka nedelja: težina ostaje ${fmt(cur)} kg, serija manje, RPE do ${DELOAD_MAX_RPE}.`,
     };
   }
