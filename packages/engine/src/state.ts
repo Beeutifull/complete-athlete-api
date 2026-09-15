@@ -26,6 +26,19 @@ export interface ExerciseState {
   weeksAboveTarget?: number | undefined;
   /** Rule C: seconds or metres to aim for in the next session of this exercise. */
   targetDuration?: number | undefined;
+  /**
+   * The load this exercise was running at when pain was first reported on it. `nextKg` covers
+   * this once the engine has decided at least once, but a flag can land in week one, before any
+   * decision exists, and the return still needs a number to come back to (document 09 §10).
+   */
+  lastWorkingKg?: number | undefined;
+  /**
+   * Coming back from a pain substitution (document 09 §10): the ceiling for the first session
+   * back and how many sessions still run under it.
+   */
+  painReturn?: { capKg: number; rpeDelta: number; ramp: boolean; sessionsLeft: number } | undefined;
+  /** The stored e1RM no longer describes this exercise; a reassessment must recompute it. */
+  e1rmStale?: boolean | undefined;
 }
 
 export interface AerobicState {
@@ -85,6 +98,69 @@ export function readState(raw: unknown): AssignmentState {
     ...(s.openGates ? { openGates: s.openGates } : {}),
     ...(s.missingEquipment ? { missingEquipment: s.missingEquipment } : {}),
   };
+}
+
+/**
+ * Starts the return from a substitution (document 09 §10) for every exercise the flag covered.
+ * The ceiling is a fraction of the load the exercise last ran at, which is still `nextKg`
+ * because a flagged exercise does not progress.
+ */
+export function startPainReturn(
+  state: AssignmentState,
+  exerciseIds: readonly string[],
+  plan: { loadFactor: number; rpeDelta: number; ramp: boolean },
+): { state: AssignmentState; capped: string[]; uncapped: string[] } {
+  const exercises = { ...state.exercises };
+  const capped: string[] = [];
+  const uncapped: string[] = [];
+  for (const id of exerciseIds) {
+    const previous = exercises[id];
+    const base = previous?.nextKg ?? previous?.lastWorkingKg;
+    if (previous === undefined || base === undefined) {
+      // No load was ever recorded for this exercise, so there is nothing to take a fraction of.
+      // The caller has to say so rather than promise a ceiling that does not exist.
+      uncapped.push(id);
+      continue;
+    }
+    exercises[id] = {
+      ...previous,
+      painReturn: {
+        // Kept exact: the ceiling is rounded down to a loadable weight where the equipment is known.
+        capKg: Number((base * plan.loadFactor).toFixed(2)),
+        rpeDelta: plan.rpeDelta,
+        ramp: plan.ramp,
+        // One session under the ceiling; from the second, the progression rules take over from
+        // the weight that session produced (document 09 §10).
+        sessionsLeft: 1,
+      },
+      e1rmStale: true,
+    };
+    capped.push(id);
+  }
+  return { state: { ...state, exercises }, capped, uncapped };
+}
+
+/** Remembers the load an exercise was running at when pain landed on it (document 09 §10). */
+export function rememberWorkingLoad(
+  state: AssignmentState,
+  exerciseId: string,
+  kg: number,
+): AssignmentState {
+  const previous = state.exercises[exerciseId] ?? {};
+  if (previous.lastWorkingKg !== undefined) return state;
+  return {
+    ...state,
+    exercises: { ...state.exercises, [exerciseId]: { ...previous, lastWorkingKg: kg } },
+  };
+}
+
+/** Load ceilings for `resolveSession` while the athlete comes back from a substitution. */
+export function stateReturnCaps(state: AssignmentState): Record<string, number> {
+  const caps: Record<string, number> = {};
+  for (const [id, e] of Object.entries(state.exercises)) {
+    if (e.painReturn && e.painReturn.sessionsLeft > 0) caps[id] = e.painReturn.capKg;
+  }
+  return caps;
 }
 
 /** Zone 2 minutes the weekly rule allowed for `week`, or none when it has not decided on it. */
@@ -153,6 +229,14 @@ export function recordDecision(input: RecordDecisionInput): AssignmentState {
     },
   };
   if (decision.targetDuration !== undefined) next.targetDuration = decision.targetDuration;
+  // One session of the return is behind us; after the last one the normal rules take over again.
+  if (prev.painReturn && prev.painReturn.sessionsLeft > 0 && decision.action !== 'PAIN_FLOW') {
+    const sessionsLeft = prev.painReturn.sessionsLeft - 1;
+    next.painReturn = sessionsLeft > 0 ? { ...prev.painReturn, sessionsLeft } : undefined;
+    if (sessionsLeft > 0 && decision.nextKg !== undefined) {
+      next.nextKg = Math.min(decision.nextKg, prev.painReturn.capKg);
+    }
+  }
   if (decision.freezeProgrammedStepWeeks !== undefined) {
     next.freezeStepUntilWeek = weekIndex + decision.freezeProgrammedStepWeeks;
   }

@@ -13,7 +13,7 @@ import type {
 } from '@complete-athlete/domain';
 import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
-import type { RoundingOptions } from './rounding.js';
+import { incrementFor, type RoundingOptions } from './rounding.js';
 import { levelOf, type SkillLevelSpec } from './rules/rule-e.js';
 import {
   type Alternative,
@@ -47,6 +47,8 @@ export interface AthleteState {
   loads?: Readonly<Record<string, number>> | undefined;
   /** Rule C: seconds or metres the last decision set, per exercise. */
   durations?: Readonly<Record<string, number>> | undefined;
+  /** Coming back from a pain substitution: the ceiling for the load (document 09 §10). */
+  returnCaps?: Readonly<Record<string, number>> | undefined;
   /** Rule E: current level per ladder; wins over the level the assessment derived. */
   skillLevels?: Readonly<Record<string, number>> | undefined;
   /** Rule D: Zone 2 minutes per session id for this week, when the engine capped the plan. */
@@ -569,7 +571,25 @@ function resolveLoad(
   exercise: Exercise,
   ctx: Ctx,
 ): { loadKg: number | undefined; source: string | undefined } {
+  const cap = ctx.input.athlete.state?.returnCaps?.[exercise.id];
   const stateLoad = ctx.input.athlete.state?.loads?.[exercise.id];
+  if (cap !== undefined) {
+    // Document 09 §10: the first sessions back never go above a fraction of the pre-pain load.
+    // The ceiling is rounded **down** to a weight the equipment can actually make.
+    const increment = incrementFor(
+      {
+        mode: exercise.stepMode,
+        ...(exercise.stepKg !== undefined ? { kg: exercise.stepKg } : {}),
+      },
+      ctx.input.athlete.rounding,
+    );
+    const ceiling = stateLoad !== undefined ? Math.min(stateLoad, cap) : cap;
+    const kg =
+      increment === null
+        ? ceiling
+        : Number((Math.floor(ceiling / increment) * increment).toFixed(2));
+    return { loadKg: kg, source: 'povratak posle bola, ograničeno' };
+  }
   if (stateLoad !== undefined) return { loadKg: stateLoad, source: 'poslednja odluka engine-a' };
   const rule = slot.progression;
   if (rule.type !== 'rpe_based' && rule.type !== 'double_progression')
