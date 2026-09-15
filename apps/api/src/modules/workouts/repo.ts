@@ -321,7 +321,9 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           and(
             eq(painReports.workoutId, workoutId),
             eq(painReports.joint, joint),
-            inArray(painReports.class, ['BOL_U_ZGLOBU', 'NELAGODNOST']),
+            // Every class that moves the ladder counts, sharp pain included: after a stop, the
+            // next report on the same joint must not offer "shorten the range and carry on".
+            inArray(painReports.class, ['BOL_U_ZGLOBU', 'NELAGODNOST', 'OSTAR_ILI_NEOBICAN']),
           ),
         );
       return rows.length;
@@ -335,7 +337,12 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
       for (const row of rows) {
         if (row.actualKg !== null) return row.actualKg;
       }
-      return rows.at(-1)?.plannedKg ?? null;
+      // Rows come back heaviest set first; the plan's own weight is the fallback, not the
+      // warm-up at the bottom of the list.
+      for (const row of rows) {
+        if (row.plannedKg !== null) return row.plannedKg;
+      }
+      return null;
     },
     async painExerciseIds(workoutId) {
       const rows = await db

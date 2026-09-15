@@ -69,6 +69,17 @@ export interface PainReportInput {
 const RAISES_FLAG: ReadonlySet<PainClass> = new Set(['BOL_U_ZGLOBU', 'OSTAR_ILI_NEOBICAN']);
 
 /**
+ * Document 09 §3: discomfort that crosses 3 is handled as joint pain, which means it also has to
+ * leave a flag behind. Without this the ladder could stop an exercise mid-session and the whole
+ * thing would vanish the moment the session ended: no question after 48 h, no review, no
+ * substitute next time.
+ */
+export function raisesFlag(report: { class: PainClass; severity: number }): boolean {
+  if (RAISES_FLAG.has(report.class)) return true;
+  return report.class === 'NELAGODNOST' && report.severity >= PAIN_LADDER_THRESHOLD;
+}
+
+/**
  * Folds one report into the joint's flag (document 09 §3.2):
  *   NORMALAN_NAPOR, DOMS  → nothing; DOMS never sets a flag
  *   NELAGODNOST           → recorded, no flag (the athlete reclassifies it if it grows)
@@ -80,7 +91,7 @@ export function applyPainReport(
   current: PainFlag | undefined,
   report: PainReportInput,
 ): PainFlag | undefined {
-  if (!RAISES_FLAG.has(report.class)) return current;
+  if (!raisesFlag(report)) return current;
   const count = (current?.count ?? 0) + 1;
   const exerciseIds = [
     ...new Set([
@@ -94,7 +105,8 @@ export function applyPainReport(
     joint: report.joint,
     count,
     status,
-    class: report.class,
+    // Discomfort that crossed the threshold is joint pain from here on (document 09 §3).
+    class: report.class === 'NELAGODNOST' ? 'BOL_U_ZGLOBU' : report.class,
     setAt: current?.setAt ?? report.on,
     lastReportAt: report.on,
     exerciseIds,
@@ -286,6 +298,10 @@ export function painLadderStep(input: PainLadderInput): PainLadderStep {
         ? undefined
         : roundDirectional(current * PAIN_STEP_1_LOAD_FACTOR, current, increment, 'down');
     const kneeHinge = knee && (input.pattern === 'SQUAT' || input.pattern === 'LUNGE');
+    // With no load to take off (bodyweight, or a set logged without a weight) the only honest
+    // instruction is the range; naming "0 kg" would be a number the athlete cannot act on.
+    const loadPart =
+      nextKg === undefined ? 'i radimo lakšu varijantu' : `i spuštamo težinu na ${fmt(nextKg)} kg`;
     return {
       action: 'REDUCE',
       step: 1,
@@ -294,8 +310,8 @@ export function painLadderStep(input: PainLadderInput): PainLadderStep {
       ...(knee ? { askRedFlags: true } : {}),
       raisesFlag: true,
       message: kneeHinge
-        ? `Bol u kolenu ${fmt(input.severity)}/10. Skraćujemo opseg na deo bez bola i spuštamo na ${fmt(nextKg ?? current)} kg; kraći opseg ne vraća težinu gore. Ti odlučuješ.`
-        : `Bol ${fmt(input.severity)}/10 u zglobu. Skraćujemo opseg na deo bez bola i spuštamo težinu na ${fmt(nextKg ?? current)} kg. Ti odlučuješ.`,
+        ? `Bol u kolenu ${fmt(input.severity)}/10. Skraćujemo opseg na deo bez bola ${loadPart}; kraći opseg ne vraća težinu gore. Ti odlučuješ.`
+        : `Bol ${fmt(input.severity)}/10 u zglobu. Skraćujemo opseg na deo bez bola ${loadPart}. Ti odlučuješ.`,
     };
   }
   if (step === 2) {
@@ -418,6 +434,9 @@ export function answerFollowUp(
   answer: PainFollowUpAnswer,
   on: string,
 ): PainAnswerResult {
+  if (answer !== 'GONE' && answer !== 'BETTER' && answer !== 'SAME' && answer !== 'WORSE') {
+    throw new RangeError(`follow-up expects GONE, BETTER, SAME or WORSE, got ${answer}`);
+  }
   if (answer === 'GONE' || answer === 'BETTER') {
     const cleared = clearPain(flag, on);
     return {
