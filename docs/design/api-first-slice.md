@@ -228,3 +228,14 @@ bi morala da povuče celu istoriju i sama računa. `GET /athletes/:id/progress` 
 | Jedan upit po dimenziji nad celim opsegom | Tri upita za ceo plan, ne po sesiji. |
 | Vežba bez ijedne kvalifikovane serije ima **prazan** niz, ne nedostaje | Ekran zna šta prati i šta još nije mereno; odsutan ključ bi izgledao kao greška. |
 | Opseg seče na današnji dan | Sesija iz budućnosti ne postoji ni u stvarnosti; test koji ju je tražio bio je pogrešan, ne ruta. |
+
+## Izvoz podataka (COM-65)
+
+`GET /athletes/:id/export` vraća jedan JSON: profil atlete, procene, planove, treninge sa serijama,
+kardio zapise, prijave bola i merenja tela — redove **kakvi su u bazi**, ne kako ih API inače
+oblikuje. Smisao je da podaci izađu celi, ne da se lepo čitaju. Bez tokena i lozinki: oni žive na
+korisniku, a korisnik nije deo atlete. Zaglavlje `format`/`version` postoji da bi kasniji uvoz znao
+šta čita.
+
+Za jednog atletu istorija od godinu dana je nekoliko megabajta, pa dokument stiže odjednom;
+strimovanje ostaje za trenutak kad to prestane da važi.

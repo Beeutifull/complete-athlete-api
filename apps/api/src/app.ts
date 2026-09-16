@@ -31,6 +31,9 @@ import {
 } from './modules/exercises/repo.js';
 import { exerciseRoutes } from './modules/exercises/routes.js';
 import { exerciseService } from './modules/exercises/service.js';
+import { drizzleExportRepo } from './modules/export/repo.js';
+import { exportRoutes } from './modules/export/routes.js';
+import { exportService } from './modules/export/service.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { drizzleProgramRepo } from './modules/programs/repo.js';
 import { programRoutes } from './modules/programs/routes.js';
@@ -174,6 +177,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         instance,
         progressService(workoutRepo, bodyRepo, assignmentRepo, content, athletes),
       );
+      await exportRoutes(instance, exportService(drizzleExportRepo(db), athletes));
       await programRoutes(instance, programService(drizzleProgramRepo(db)));
     }
   });
