@@ -255,3 +255,32 @@ razlikuje. Sada:
 
 Upitnik, telo i testovi pokreta ostaju u formularu: to sesije ne mere. `reparameterize` posle
 takve procene poredi novo sa starim i traži potvrdu kao i do sada.
+
+## Bol i nivoi lestvica žive na atleti (COM-67)
+
+Oznake bola, crvene zastavice i nivoi lestvica stajali su u stanju **dodele plana**. Nova dodela
+počinje praznim stanjem, pa bi početak novog programa obrisao koleno koje i dalje boli, a zgibove
+vratio na nivo iz prve procene. Isti rascep se video i kao manji bag: odgovor na pitanje o bolu je
+čitao **aktivnu** dodelu, a prijava bola pisala u dodelu kojoj **trening** pripada — posle promene
+plana to su dva različita reda.
+
+Sada `athletes.state` (jsonb, uz `athletes.state_revision`) nosi `pain`, `redFlags` i `skills`.
+Odluka i razlozi su u ADR 0014. Engine i dalje radi nad **jednim** objektom, jer odluci trebaju
+težina i oznaka bola na istom mestu:
+
+| Funkcija | Šta radi |
+| -- | -- |
+| `withCarry(stanjePlana, stanjeAtlete)` | spaja pri čitanju; tri ključa postavlja **bezuslovno**, pa zastarela kopija zaostala u dodeli ne može da pobedi |
+| `carryOf(stanje)` | ono što ide u `athletes.state` |
+| `planOf(stanje)` | ono što ide u `program_assignments.state` — sve ostalo, i ništa od ta tri |
+| `sameCarry(a, b)` | upis koji ništa ne menja se preskače, da dnevni prolaz ne bi trkao prijavu bola |
+
+**Redosled dva compare-and-set-a.** Zahtev koji menja oba upisuje **prvo** polovinu atlete. Ako
+upis plana onda izgubi trku, ponavljanje zahteva ponovo primeni istu prijavu bola — `reportId` je
+čini idempotentnom (COM-55) — i ponovo izračuna isti rezultat lestvice iz istih serija. Obrnut
+redosled bi mogao da izgubi oznaku bola i to niko ne bi primetio. Dnevni prolaz piše obe polovine
+„najbolje što može": on je preračun, ne odluka, pa izgubljena trka ne košta ništa.
+
+**Oblik API-ja se ne menja.** Aplikacija vidi isto što je videla i pre: `painQuestions` u
+`GET /workouts/today`, `skills` u `GET /athletes/:id/progress`, isti odgovori na prijavu bola.
+Migracija prenosi tri polja iz najnovije dodele svakog atlete.

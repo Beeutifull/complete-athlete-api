@@ -18,6 +18,7 @@ import {
   applyPainReport,
   assessFatigue,
   bestE1rmFromSets,
+  carryOf,
   checkPhaseTransition,
   clearPain,
   type Decision,
@@ -53,10 +54,12 @@ import {
   painfulJoints,
   painLadderStep,
   painQuestions,
+  planOf,
   planWeekAt,
   type ReadinessResult,
   type RedFlag,
   raiseRedFlag,
+  readCarry,
   readinessSignal,
   readState,
   recordDecision,
@@ -66,6 +69,7 @@ import {
   resolveSession,
   type SkillLadderSpec,
   type SlotRule,
+  sameCarry,
   scheduleWeek,
   startPainReturn,
   stateDurations,
@@ -75,12 +79,13 @@ import {
   stateZone2Minutes,
   transitionAt,
   type WeekSchedule,
+  withCarry,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
 import { addDays, daysBetween, todayIn, weekdayOf } from '../../lib/dates.js';
 import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssignmentRepo, AssignmentRow } from '../assignments/repo.js';
-import type { AthleteRow } from '../athletes/repo.js';
+import type { AthleteRepo, AthleteRow } from '../athletes/repo.js';
 import type { AthleteService } from '../athletes/service.js';
 import type {
   FatigueRows,
@@ -171,6 +176,7 @@ export function workoutService(
   assignments: AssignmentRepo,
   content: ContentCache,
   access: AthleteService,
+  athletes: AthleteRepo,
 ) {
   /**
    * Rule D (document 06 §7): at the first opening of a new plan week, the week that just ended
@@ -703,7 +709,8 @@ export function workoutService(
   async function rejudge(userId: string, workout: WorkoutRow, exerciseId: string): Promise<void> {
     const assignment = await assignments.findById(workout.assignmentId);
     if (!assignment) return;
-    const state = readState(assignment.state);
+    const athlete = await access.assertAccess(userId, workout.athleteId);
+    const state = engineState(assignment, athlete);
     const previous = state.exercises[exerciseId];
     if (previous?.last?.workoutId !== workout.id) return;
     // The original verdict left one calibration delta for this session; the redo adds its own,
@@ -728,22 +735,64 @@ export function workoutService(
       onlyExerciseId: exerciseId,
     });
     if (judged.decisions.length === 0) return;
+    // A corrected skill test moves the ladder, and the ladder is the athlete's, not the plan's.
+    await writeCarry(athlete, judged.state);
     await writeState(assignment.id, judged.state, assignment.stateRevision);
+  }
+
+  /**
+   * The object the engine works on (COM-67): this plan's state, with the athlete's own facts —
+   * pain, red flags, skill levels — written over it. They live in `athletes.state` because they
+   * outlive the plan: a knee that hurts keeps hurting when the next program starts.
+   */
+  function engineState(assignment: { state: unknown }, athlete: AthleteRow): AssignmentState {
+    return withCarry(readState(assignment.state), readCarry(athlete.state));
   }
 
   /**
    * Writes engine state and refuses to overwrite a change that landed since the read (COM-55).
    * A pain report and a `finish` in the same second used to overwrite each other silently, and
    * the write that lost could be the pain flag. Here the loser is told to try again instead.
+   *
+   * Only the plan's half goes in: `planOf` leaves pain, red flags and skill levels behind, so a
+   * document written here can never contradict the athlete record (COM-67).
    */
   async function writeState(id: string, state: AssignmentState, revision: number): Promise<number> {
-    const next = await assignments.saveState(id, state, ASSIGNMENT_STATE_VERSION, revision);
+    const next = await assignments.saveState(id, planOf(state), ASSIGNMENT_STATE_VERSION, revision);
     if (!next) {
       throw new ConflictError(
         'the athlete’s state changed while this request was running; repeat the request',
       );
     }
     return next;
+  }
+
+  /**
+   * Writes the athlete's own half (COM-67). Called **before** the plan's half on purpose: if the
+   * plan write then loses its race and the request is repeated, the pain report is idempotent by
+   * `reportId` and the skill result is recomputed from the same sets, so nothing about the body is
+   * lost. The other order could drop a pain flag on the floor and never notice.
+   *
+   * A write that changes nothing is skipped, so the daily pass does not race a pain report over a
+   * document neither of them is moving. `BEST_EFFORT` marks a recomputation — losing that race
+   * costs nothing, because the next request runs the same pass again.
+   */
+  async function writeCarry(
+    athlete: AthleteRow,
+    state: AssignmentState,
+    mode: 'STRICT' | 'BEST_EFFORT' = 'STRICT',
+  ): Promise<void> {
+    const next = carryOf(state);
+    if (sameCarry(next, readCarry(athlete.state))) return;
+    const revision = await athletes.saveState(athlete.id, next, athlete.stateRevision);
+    if (revision === null && mode === 'STRICT') {
+      throw new ConflictError(
+        'the athlete’s state changed while this request was running; repeat the request',
+      );
+    }
+    // One request writes this document at most once: the row in hand carries the revision it was
+    // read at, and a second write would compare against a number that has already moved. A 409 is
+    // the safe end of that mistake, which is what the caller gets.
   }
 
   return {
@@ -768,7 +817,7 @@ export function workoutService(
       const calendarWeek = Math.floor(dayOffset / 7) + 1;
       // Read once: `readState` rebuilds the whole object, and this endpoint is the one the app
       // opens on every screen.
-      const saved = readState(assignment.state);
+      const saved = engineState(assignment, athlete);
       let weekIndex = planWeekAt(calendarWeek, repeatedWeeks(saved.phase?.checks));
       let located = locateWeek(template, weekIndex);
       const weekStart = addDays(assignment.startDate, (calendarWeek - 1) * 7);
@@ -948,10 +997,16 @@ export function workoutService(
         }
         stored = { ...stored, checkedOn: date, checkedProfileAt: profileAt };
         // The daily pass is a recomputation, not a decision: if somebody wrote first, their state
-        // stands and the next request runs the pass again.
+        // stands and the next request runs the pass again. That holds for the joint that went
+        // quiet just as much as for the gates, so both halves are written best-effort (COM-67).
+        await writeCarry(athlete, stored, 'BEST_EFFORT');
         stateAt =
-          (await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION, stateAt)) ??
-          stateAt;
+          (await assignments.saveState(
+            assignment.id,
+            planOf(stored),
+            ASSIGNMENT_STATE_VERSION,
+            stateAt,
+          )) ?? stateAt;
         // A check that failed just now repeats the week it was judging, from today (document 08
         // §3). The block is the same either way — every phase boundary sits inside one block — so
         // only the week the plan resolves moves.
@@ -973,7 +1028,7 @@ export function workoutService(
           stateAt =
             (await assignments.saveState(
               assignment.id,
-              stored,
+              planOf(stored),
               ASSIGNMENT_STATE_VERSION,
               stateAt,
             )) ?? stateAt;
@@ -1118,7 +1173,7 @@ export function workoutService(
             // Invalidation only: whoever wrote first has already moved the state on.
             await assignments.saveState(
               assignment.id,
-              { ...state, fatigue: undefined, checkedOn: undefined },
+              planOf({ ...state, fatigue: undefined, checkedOn: undefined }),
               ASSIGNMENT_STATE_VERSION,
               assignment.stateRevision,
             );
@@ -1172,7 +1227,7 @@ export function workoutService(
         if (state.checkedOn !== undefined) {
           await assignments.saveState(
             assignment.id,
-            { ...state, checkedOn: undefined },
+            planOf({ ...state, checkedOn: undefined }),
             ASSIGNMENT_STATE_VERSION,
             assignment.stateRevision,
           );
@@ -1228,7 +1283,8 @@ export function workoutService(
         ...(exercise ? { pattern: exercise.pattern } : {}),
       });
 
-      let state = readState(assignment.state);
+      const athlete = await access.assertAccess(userId, workout.athleteId);
+      let state = engineState(assignment, athlete);
       const before = state;
       // The load that hurt is the last working weight the return of document 09 §10 comes back to.
       if (
@@ -1254,6 +1310,9 @@ export function workoutService(
       const changed = flag !== undefined || state !== before;
       if (flag) state = { ...state, pain: { ...state.pain, [body.joint]: flag } };
       if (changed) {
+        // The flag first, the plan second (COM-67): a repeat of a lost race re-applies the same
+        // report — `reportId` makes it idempotent — while the reverse order could lose the flag.
+        await writeCarry(athlete, state);
         // A gate decided this morning must not survive pain reported this afternoon.
         await writeState(
           assignment.id,
@@ -1277,7 +1336,7 @@ export function workoutService(
             ? await substituteOf({
                 workout,
                 assignment,
-                athlete: await access.assertAccess(userId, workout.athleteId),
+                athlete,
                 state,
                 exerciseId: body.exerciseId,
                 content,
@@ -1300,7 +1359,7 @@ export function workoutService(
       const athlete = await access.assertAccess(userId, athleteId);
       const assignment = await assignments.active(athleteId);
       if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
-      const state = readState(assignment.state);
+      const state = engineState(assignment, athlete);
       const open = state.deload;
       if (!open || open.status === 'DONE')
         throw new NotFoundError('open deload for athlete', athleteId);
@@ -1339,7 +1398,7 @@ export function workoutService(
       const athlete = await access.assertAccess(userId, athleteId);
       const assignment = await assignments.active(athleteId);
       if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
-      let state = readState(assignment.state);
+      let state = engineState(assignment, athlete);
       // `hasOwn` so a joint named `__proto__` cannot reach through to Object.prototype.
       const flag = Object.hasOwn(state.pain ?? {}, joint) ? state.pain?.[joint] : undefined;
       if (!flag) throw new NotFoundError('pain flag for joint', joint);
@@ -1391,6 +1450,9 @@ export function workoutService(
         returning = started.capped;
         withoutCeiling = started.uncapped;
       }
+      // The answer moves the flag, and the flag is the athlete's; the plan only carries the
+      // ceilings the return brought with it (document 09 §10).
+      await writeCarry(athlete, state);
       await writeState(assignment.id, state, assignment.stateRevision);
       return {
         flag: result.flag,
@@ -1416,19 +1478,23 @@ export function workoutService(
       const workout = await load(userId, workoutId);
       const assignment = await assignments.findById(workout.assignmentId);
       if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
-      const state = readState(assignment.state);
+      const athlete = await access.assertAccess(userId, workout.athleteId);
+      const state = engineState(assignment, athlete);
       const flag = raiseRedFlag(joint, answers, workout.plannedOn);
       if (!flag)
         return {
           raised: false,
           message: 'Nema crvenih zastavica. Nastavljamo po planu, uz oprez.',
         };
-      await writeState(
-        assignment.id,
-        // The day's gates were decided before this answer; they have to be decided again.
-        { ...state, redFlags: { ...state.redFlags, [joint]: flag }, checkedOn: undefined },
-        assignment.stateRevision,
-      );
+      const raised: AssignmentState = {
+        ...state,
+        redFlags: { ...state.redFlags, [joint]: flag },
+        checkedOn: undefined,
+      };
+      // Nothing but a clinician clears this, and no new program either (COM-67).
+      await writeCarry(athlete, raised);
+      // The day's gates were decided before this answer; they have to be decided again.
+      await writeState(assignment.id, raised, assignment.stateRevision);
       return {
         raised: true,
         flag,
@@ -1448,7 +1514,8 @@ export function workoutService(
       const workout = await load(userId, workoutId);
       const assignment = await assignments.findById(workout.assignmentId);
       if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
-      let state = readState(assignment.state);
+      const athlete = await access.assertAccess(userId, workout.athleteId);
+      let state = engineState(assignment, athlete);
 
       if (workout.status === 'COMPLETED') {
         return { workout, decisions: storedDecisions(state, workoutId), alreadyFinished: true };
@@ -1488,6 +1555,8 @@ export function workoutService(
         };
       }
 
+      // A session can move a skill ladder, and that outlives the plan (COM-67).
+      await writeCarry(athlete, state);
       // The session that just ended moved the signals, so today's reading is stale (document 13 §2).
       await writeState(
         assignment.id,

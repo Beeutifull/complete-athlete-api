@@ -693,7 +693,21 @@ procene, koristi se pun `pct(r, cilj)` od prve nedelje bloka, jer targeti Bloka 
 nazad ([6,5, 7,5] pa [7, 8]). Za referentnog atletu koji odradi rampu 90 kg × 6 na RPE 7,5 to je
 e1RM 116 kg i prva nedelja Bloka 2 na `116 × pct(5; 6,5)` umesto na starih `103 × pct × 0,90`.
 
-## 36. Šta ostaje
+## 36. Stanje atlete naspram stanja plana (COM-67)
+
+`AssignmentState` je opisivao i plan i telo. Tri polja — `pain`, `redFlags`, `skills` — nisu činjenice
+plana: koleno je koleno koji god program radio, crvenu zastavicu skida samo lekar (dokument 09 §5), a
+lestvica meri atletu. Sada žive u `athletes.state`, a modul `carry.ts` je šav:
+
+* `withCarry(plan, atleta)` — spajanje pri čitanju, tri ključa postavljena bezuslovno
+* `carryOf` / `planOf` — podela pri upisu
+* `sameCarry` — preskakanje upisa koji ništa ne menja
+
+Engine i dalje dobija jedan objekat, jer `decide()` i `resolveSession` traže težinu i oznaku bola na
+istom mestu. Ništa u pravilima se nije promenilo; promenilo se odakle ta tri polja dolaze. Razlozi i
+redosled dva compare-and-set-a: ADR 0014.
+
+## 37. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

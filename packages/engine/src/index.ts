@@ -17,6 +17,7 @@ export function roundToIncrement(kg: number, increment = 2.5): number {
 
 export * from './body.js';
 export * from './calibration.js';
+export * from './carry.js';
 export * from './decide.js';
 export * from './decision.js';
 export * from './deload.js';

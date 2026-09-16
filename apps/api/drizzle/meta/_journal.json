@@ -43,6 +43,13 @@
       "when": 1789571408475,
       "tag": "0005_brief_sheva_callister",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1789574900350,
+      "tag": "0006_chilly_gorgon",
+      "breakpoints": true
     }
   ]
 }

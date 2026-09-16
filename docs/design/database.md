@@ -39,7 +39,7 @@ erDiagram
 | Tabela | Kolone | Napomene |
 | -- | -- | -- |
 | `users` | `id uuid PK`, `email text`, `password_hash text`, `created_at`, `updated_at`; **unique indeks na `lower(email)`** | Samo prijava. Jedinstvenost bez razlike velikih/malih slova preko indeksa na `lower(email)` umesto `citext` ekstenzije (drizzle-kit ne upravlja ekstenzijama; indeks radi isto). Refresh tokeni dolaze sa COM-33 kao svoja tabela. |
-| `athletes` | `id uuid PK`, `user_id uuid FK users`, `display_name text`, `sex`, `birth_date date`, `height_cm smallint`, `timezone text`, `training_status text`, `profile jsonb`, `created_at`, `updated_at` | Jedan korisnik može imati više atleta (trener kasnije); V1 uvek jedan. `profile` = goals, equipment, restrictions po spec §5, validiran zod-om. `timezone` je potreban da "danas" znači isto na telefonu i serveru. |
+| `athletes` | `id uuid PK`, `user_id uuid FK users`, `display_name text`, `sex`, `birth_date date`, `height_cm smallint`, `timezone text`, `training_status text`, `profile jsonb`, `state jsonb`, `state_revision integer`, `created_at`, `updated_at` | Jedan korisnik može imati više atleta (trener kasnije); V1 uvek jedan. `profile` = goals, equipment, restrictions po spec §5, validiran zod-om. `timezone` je potreban da "danas" znači isto na telefonu i serveru. `state` nosi ono što nadživi plan — oznake bola, crvene zastavice i nivoe lestvica (COM-67, ADR 0014) — sa `state_revision` kao compare-and-set brojačem; `updated_at` se pri upisu stanja namerno ne pomera, da dnevni prolaz gate-ova ne bi sam sebe okidao. |
 
 ### 2.2 Sadržaj (seed, menja se PR-om)
 
