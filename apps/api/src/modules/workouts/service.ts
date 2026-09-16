@@ -89,6 +89,7 @@ import type {
   SetRow,
   WorkoutRepo,
   WorkoutRow,
+  WorkoutSummaryRow,
 } from './repo.js';
 
 export interface TodayResult {
@@ -826,6 +827,58 @@ export function workoutService(
       };
     },
 
+    /**
+     * GET /workouts/:id: one session as it was trained (COM-60). The sets and the aerobic block
+     * come from the tables; the decisions come from the state, where `finish` wrote them under
+     * this workout's id.
+     */
+    async workout(userId: string, workoutId: string): Promise<WorkoutDetail> {
+      const workout = await load(userId, workoutId);
+      const [sets, cardio, assignment] = await Promise.all([
+        repo.sets(workoutId),
+        repo.cardioForWorkout(workoutId),
+        assignments.findById(workout.assignmentId),
+      ]);
+      return {
+        workout,
+        sets,
+        cardio,
+        decisions: assignment ? storedDecisions(readState(assignment.state), workoutId) : [],
+      };
+    },
+
+    /**
+     * GET /athletes/:id/workouts: the training log, newest first (COM-60). Keyset paging, because
+     * history only grows and an offset would skip or repeat rows while it does.
+     */
+    async sessions(
+      userId: string,
+      athleteId: string,
+      query: {
+        from?: string | undefined;
+        to?: string | undefined;
+        limit?: number | undefined;
+        cursor?: string | undefined;
+      },
+    ): Promise<{ items: WorkoutSummaryRow[]; nextCursor: string | null }> {
+      await access.assertAccess(userId, athleteId);
+      const limit = Math.min(Math.max(query.limit ?? 30, 1), 100);
+      const cursor = decodeCursor(query.cursor);
+      const items = await repo.sessions(athleteId, {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+        ...(cursor ? { cursor } : {}),
+        // One more than asked, to know whether another page exists without a second count query.
+        limit: limit + 1,
+      });
+      const page = items.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        items: page,
+        nextCursor: items.length > limit && last ? encodeCursor(last) : null,
+      };
+    },
+
     /** POST /workouts/:id/start: records the check-in and the readiness it implies (document 05 §6). */
     async start(userId: string, workoutId: string, checkIn?: CheckIn): Promise<StartResult> {
       const workout = await load(userId, workoutId);
@@ -1353,6 +1406,26 @@ export function workoutService(
   }
 }
 export type WorkoutService = ReturnType<typeof workoutService>;
+
+export interface WorkoutDetail {
+  workout: WorkoutRow;
+  sets: SetRow[];
+  cardio: { minutes: number; rpe: number | null; driftPct: number | null }[];
+  decisions: ExerciseDecision[];
+}
+
+/** Opaque to the client, and deliberately so: it is a position, not a page number. */
+function encodeCursor(row: { plannedOn: string; id: string }): string {
+  return Buffer.from(`${row.plannedOn}|${row.id}`).toString('base64url');
+}
+
+function decodeCursor(cursor: string | undefined): { plannedOn: string; id: string } | undefined {
+  if (!cursor) return undefined;
+  const [plannedOn, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  if (!plannedOn || !id)
+    throw new AppError(400, 'VALIDATION', 'cursor is not a position this list handed out');
+  return { plannedOn, id };
+}
 
 export interface StartResult {
   workout: WorkoutRow;

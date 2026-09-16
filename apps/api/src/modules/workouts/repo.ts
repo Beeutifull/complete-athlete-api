@@ -1,6 +1,6 @@
 import type { CheckIn, ResolvedSession } from '@complete-athlete/domain';
 import { hrDriftPct } from '@complete-athlete/engine';
-import { and, desc, eq, gte, inArray, lt, lte, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lt, lte, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cardioLogs, exerciseSets, painReports, workouts } from '../../db/schema.js';
 
@@ -19,7 +19,41 @@ export interface WorkoutRow {
   checkIn: CheckIn | null;
 }
 
+/** Where a page of history starts and how long it is (COM-60). */
+export interface HistoryQuery {
+  from?: string | undefined;
+  to?: string | undefined;
+  limit: number;
+  /** The last row of the previous page: keyset paging over (plannedOn, id). */
+  cursor?: { plannedOn: string; id: string } | undefined;
+}
+
+/** Where a page of history starts and how long it is (COM-60). */
+export interface HistoryQuery {
+  from?: string | undefined;
+  to?: string | undefined;
+  limit: number;
+  /** The last row of the previous page: keyset paging over (plannedOn, id). */
+  cursor?: { plannedOn: string; id: string } | undefined;
+}
+
+/** One session as a list screen shows it (COM-60). */
+export interface WorkoutSummaryRow extends WorkoutRow {
+  /** Sets the athlete actually logged, not the ones the plan created. */
+  loggedSets: number;
+  /** Kilograms × reps over the logged sets; null when nothing carried a weight. */
+  tonnageKg: number | null;
+  /** Aerobic minutes logged against this session. */
+  cardioMinutes: number;
+}
+
 export interface WorkoutRepo {
+  /**
+   * One page of an athlete's sessions, newest first, with the summary a list screen needs
+   * (COM-60). Aggregated over the page's ids, never per session: a list that pulled every set of
+   * every session would be the N+1 COM-51 already paid for once.
+   */
+  sessions(athleteId: string, query: HistoryQuery): Promise<WorkoutSummaryRow[]>;
   /** Workouts of an assignment planned inside [from, to] (calendar dates). */
   inRange(assignmentId: string, from: string, to: string): Promise<WorkoutRow[]>;
   /** Creates the workout and one exercise_sets row per planned set, in one transaction. */
@@ -104,8 +138,70 @@ const columns = {
   checkIn: workouts.checkIn,
 };
 
+/** Everything strictly before one page's last row, in (plannedOn desc, id desc) order. */
+function olderThan(cursor: { plannedOn: string; id: string }) {
+  return or(
+    lt(workouts.plannedOn, cursor.plannedOn),
+    and(eq(workouts.plannedOn, cursor.plannedOn), lt(workouts.id, cursor.id)),
+  );
+}
+
 export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
   return {
+    async sessions(athleteId, query) {
+      const page = await db
+        .select(columns)
+        .from(workouts)
+        .where(
+          and(
+            eq(workouts.athleteId, athleteId),
+            ...(query.from ? [gte(workouts.plannedOn, query.from)] : []),
+            ...(query.to ? [lte(workouts.plannedOn, query.to)] : []),
+            // Keyset paging: history only grows, and an offset would skip or repeat rows as it does.
+            ...(query.cursor ? [olderThan(query.cursor)] : []),
+          ),
+        )
+        .orderBy(desc(workouts.plannedOn), desc(workouts.id))
+        .limit(query.limit);
+      if (page.length === 0) return [];
+
+      // Two aggregates over exactly the ids on this page: no query per session (COM-51 paid for
+      // that lesson once already).
+      const ids = page.map((w) => w.id);
+      const [sets, cardio] = await Promise.all([
+        db
+          .select({
+            workoutId: exerciseSets.workoutId,
+            sets: count(exerciseSets.id),
+            tonnage: sql<string | null>`sum(${exerciseSets.actualKg} * ${exerciseSets.actualReps})`,
+          })
+          .from(exerciseSets)
+          .where(and(inArray(exerciseSets.workoutId, ids), eq(exerciseSets.completed, true)))
+          .groupBy(exerciseSets.workoutId),
+        db
+          .select({
+            workoutId: cardioLogs.workoutId,
+            minutes: sql<string>`sum(${cardioLogs.minutes})`,
+          })
+          .from(cardioLogs)
+          .where(inArray(cardioLogs.workoutId, ids))
+          .groupBy(cardioLogs.workoutId),
+      ]);
+      const setsBy = new Map(sets.map((r) => [r.workoutId, r]));
+      const cardioBy = new Map(cardio.map((r) => [r.workoutId, Number(r.minutes)]));
+      return page.map((workout) => {
+        const logged = setsBy.get(workout.id);
+        return {
+          ...workout,
+          loggedSets: logged ? Number(logged.sets) : 0,
+          tonnageKg:
+            logged?.tonnage === null || logged?.tonnage === undefined
+              ? null
+              : Number(logged.tonnage),
+          cardioMinutes: cardioBy.get(workout.id) ?? 0,
+        };
+      });
+    },
     async inRange(assignmentId, from, to) {
       return db
         .select(columns)
