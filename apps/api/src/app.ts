@@ -161,7 +161,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         options.rateLimitMax === undefined ? undefined : options.rateLimitMax,
       );
       await athleteRoutes(instance, athletes);
-      await assessmentRoutes(instance, assessmentService(assessmentRepo, athleteRepo, athletes));
+      await assessmentRoutes(
+        instance,
+        assessmentService(assessmentRepo, athleteRepo, athletes, assignmentRepo),
+      );
       await assignmentRoutes(
         instance,
         assignmentService(assignmentRepo, assessmentRepo, content, athletes),

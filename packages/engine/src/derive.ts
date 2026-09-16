@@ -9,6 +9,17 @@ export interface DeriveInput {
   restrictions?: readonly string[] | undefined;
   /** For age (Zone 2); without it Zone 2 is omitted and the app works by RPE. */
   birthDate?: string | undefined;
+  /**
+   * What the assessment week already measured through its sessions (COM-66): the ramps' e1RM
+   * and the aerobic test's corrected band. A re-assessment form then only carries what sessions
+   * cannot measure — body, movement, the questionnaire — and the same number never enters twice.
+   */
+  measured?:
+    | {
+        e1rm?: Readonly<Record<string, number>> | undefined;
+        zone2?: { floor: number; ceiling: number } | undefined;
+      }
+    | undefined;
 }
 
 export interface Derived {
@@ -42,8 +53,13 @@ export function deriveParameterValues(input: DeriveInput): Derived {
   const reasons: string[] = [];
   const painFindings: string[] = [];
 
-  // §3.4 → e1RM per exercise (null results are not parameters)
+  // §3.4 → e1RM per exercise (null results are not parameters). What the form carries wins over
+  // what the sessions measured: a ramp entered here was done on purpose, in the assessment.
   const e1rmMap: Record<string, number> = {};
+  for (const [exerciseId, value] of Object.entries(input.measured?.e1rm ?? {})) {
+    e1rmMap[exerciseId] = value;
+    reasons.push(`${exerciseId}: e1RM ${value} iz rampe u nedelji procene`);
+  }
   for (const set of a.strength) {
     const value = e1rm(set.kg, set.reps, set.rpe);
     if (value !== null) e1rmMap[set.exerciseId] = value;
@@ -125,14 +141,21 @@ export function deriveParameterValues(input: DeriveInput): Derived {
       restingHr: a.body.restingHr,
       observedMaxHr: a.body.observedMaxHr,
     });
+    // Without an aerobic test in the form, the band the assessment week's drift test corrected
+    // is the newest word on the ceiling (document 05 §4.3); the formula is only the fallback.
+    const corrected = a.aerobic === undefined ? input.measured?.zone2 : undefined;
     zone2 = {
-      hrFloor: range.floor,
-      hrCeiling: range.ceiling,
+      hrFloor: corrected?.floor ?? range.floor,
+      hrCeiling: corrected?.ceiling ?? range.ceiling,
       hrMax: range.hrMax,
       ...(a.body.restingHr !== undefined ? { restingHr: a.body.restingHr } : {}),
       hrSource: a.aerobic?.hrSource ?? 'none',
     };
-    reasons.push(`Zone 2 ${range.floor}–${range.ceiling} bpm (HRmax ${range.hrMax})`);
+    reasons.push(
+      corrected
+        ? `Zone 2 ${corrected.floor}–${corrected.ceiling} bpm iz drift testa u nedelji procene (HRmax ${range.hrMax})`
+        : `Zone 2 ${range.floor}–${range.ceiling} bpm (HRmax ${range.hrMax})`,
+    );
   } else {
     reasons.push('bez datuma rođenja nema Zone 2 opsega po pulsu; radi se po RPE 3–4');
   }

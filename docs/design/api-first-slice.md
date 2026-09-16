@@ -239,3 +239,19 @@ korisniku, a korisnik nije deo atlete. Zaglavlje `format`/`version` postoji da b
 
 Za jednog atletu istorija od godinu dana je nekoliko megabajta, pa dokument stiže odjednom;
 strimovanje ostaje za trenutak kad to prestane da važi.
+
+## Ponovna procena bez dvostrukog unosa (COM-66)
+
+Nedelja procene (COM-59) meri rampe i aerobni test kroz sesije i upisuje ih u `state.measured`.
+Formular procene je tražio to isto ponovo, pa bi isti broj ulazio na dva mesta i mogao da se
+razlikuje. Sada:
+
+| Slučaj | Ponašanje |
+| -- | -- |
+| formular bez `strength`, plan ima `measured.e1rm` | e1RM dolazi iz stanja plana, razlog to kaže („iz rampe u nedelji procene") |
+| formular sa rampom za neku vežbu | ta rampa **pobeđuje** izmereno — urađena je namerno, u proceni; ostale vežbe ostaju iz stanja |
+| formular bez `aerobic`, plan ima `measured.zone2` | ispravljen plafon iz drift testa je novi prozor; HRmax i dalje iz formule |
+| formular bez `strength`, a nijedan plan ništa nije izmerio | 409 — prva procena nema odakle drugde |
+
+Upitnik, telo i testovi pokreta ostaju u formularu: to sesije ne mere. `reparameterize` posle
+takve procene poredi novo sa starim i traži potvrdu kao i do sada.
