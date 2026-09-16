@@ -150,6 +150,14 @@ export const athletes = pgTable(
     trainingStatus: text(),
     /** Goals, equipment, restrictions (spec §5); validated with zod on write. */
     profile: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+    /**
+     * What belongs to the body rather than to a plan (COM-67): pain flags, red flags and skill
+     * levels. A new program must not clear a knee that still hurts, nor send the pull-up ladder
+     * back to level 1. Shape owned by the engine (`CarryState`).
+     */
+    state: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+    /** Bumped by every state write; the compare-and-set of `program_assignments` (COM-55), here. */
+    stateRevision: integer().notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

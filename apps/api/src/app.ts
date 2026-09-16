@@ -171,7 +171,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       );
       await workoutRoutes(
         instance,
-        workoutService(drizzleWorkoutRepo(db), assignmentRepo, content, athletes),
+        workoutService(drizzleWorkoutRepo(db), assignmentRepo, content, athletes, athleteRepo),
       );
       const bodyRepo = drizzleBodyRepo(db);
       const workoutRepo = drizzleWorkoutRepo(db);

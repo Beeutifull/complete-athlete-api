@@ -1,5 +1,5 @@
 import type { AthleteProfile } from '@complete-athlete/domain';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { athletes } from '../../db/schema.js';
 
@@ -13,6 +13,10 @@ export interface AthleteRow {
   timezone: string;
   trainingStatus: string | null;
   profile: AthleteProfile;
+  /** Pain, red flags and skill levels — what outlives the plan (COM-67). Shape: `CarryState`. */
+  state: Record<string, unknown>;
+  /** Bumped by every state write; what a compare-and-set compares against (COM-67). */
+  stateRevision: number;
   createdAt: Date;
   /** Bumped on every profile change; the gate pass re-runs when it moves (document 08 §4). */
   updatedAt: Date;
@@ -43,6 +47,16 @@ export interface AthleteRepo {
   insert(row: NewAthlete): Promise<AthleteRow>;
   setTrainingStatus(id: string, status: string): Promise<void>;
   update(id: string, patch: AthletePatch): Promise<AthleteRow>;
+  /**
+   * Compare-and-set on `state_revision` (COM-67), the same contract `program_assignments` has:
+   * returns the new revision, or null when somebody else wrote first. A pain report and the daily
+   * pass can reach for the same joint in the same second, and the report is the one that matters.
+   */
+  saveState(
+    id: string,
+    state: Record<string, unknown>,
+    expectedRevision: number,
+  ): Promise<number | null>;
 }
 
 const columns = {
@@ -55,6 +69,8 @@ const columns = {
   timezone: athletes.timezone,
   trainingStatus: athletes.trainingStatus,
   profile: athletes.profile,
+  state: athletes.state,
+  stateRevision: athletes.stateRevision,
   createdAt: athletes.createdAt,
   updatedAt: athletes.updatedAt,
 };
@@ -96,6 +112,14 @@ export function drizzleAthleteRepo(db: Db): AthleteRepo {
         .returning(columns);
       if (!row) throw new Error('update athletes returned nothing');
       return row as AthleteRow;
+    },
+    async saveState(id, state, expectedRevision) {
+      const written = await db
+        .update(athletes)
+        .set({ state, stateRevision: expectedRevision + 1 })
+        .where(and(eq(athletes.id, id), eq(athletes.stateRevision, expectedRevision)))
+        .returning({ stateRevision: athletes.stateRevision });
+      return written[0]?.stateRevision ?? null;
     },
     async setTrainingStatus(id, status) {
       await db

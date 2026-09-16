@@ -2,10 +2,12 @@ import type { ParameterValues } from '@complete-athlete/domain';
 import {
   e1rm,
   planWeekAt,
+  readCarry,
   readState,
   relativeStrength,
   repeatedWeeks,
   weightAverage,
+  withCarry,
 } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
 import { addDays, daysBetween, todayIn } from '../../lib/dates.js';
@@ -62,7 +64,9 @@ export function progressService(
       const assignment = await assignments.active(athleteId);
       if (!assignment) throw new NotFoundError('active assignment for athlete', athleteId);
       const template = await content.template(assignment.templateId, assignment.templateVersion);
-      const state = readState(assignment.state);
+      // Skill levels live on the athlete, not on the plan (COM-67): the ladder does not fall
+      // back to level 1 because a new program started.
+      const state = withCarry(readState(assignment.state), readCarry(athlete.state));
       const parameterValues = assignment.parameterValues as ParameterValues;
 
       const today = todayIn(athlete.timezone);
