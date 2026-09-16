@@ -138,6 +138,75 @@ export async function authRoutes(
     async (request) => ({ revoked: await service.logoutAll(request.user.id) }),
   );
 
+  typed.post(
+    '/auth/password',
+    {
+      config: { rateLimit: authRateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Change the password; every other session is signed out and a new pair is issued',
+        body: z.object({ currentPassword: z.string().min(1).max(128), newPassword: Password }),
+        response: { 200: TokenPairResponse, 401: ErrorResponse, 409: ErrorResponse },
+      },
+    },
+    async (request) =>
+      service.changePassword(request.user.id, request.body, userAgent(request.headers)),
+  );
+
+  typed.post(
+    '/auth/forgot',
+    {
+      config: { public: true, rateLimit: authRateLimit },
+      schema: {
+        tags: ['auth'],
+        summary:
+          'Send a password reset link; the answer is the same whether the email exists or not',
+        security: [],
+        body: z.object({ email: Email }),
+        response: { 202: z.object({ accepted: z.literal(true) }) },
+      },
+    },
+    async (request, reply) => {
+      await service.forgotPassword(request.body.email);
+      return reply.code(202).send({ accepted: true });
+    },
+  );
+
+  typed.post(
+    '/auth/reset',
+    {
+      config: { public: true, rateLimit: authRateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Set a new password with the token from the reset link; signs every session out',
+        security: [],
+        body: z.object({ token: z.string().min(20).max(200), newPassword: Password }),
+        response: { 204: z.null(), 401: ErrorResponse },
+      },
+    },
+    async (request, reply) => {
+      await service.resetPassword(request.body);
+      return reply.code(204).send(null);
+    },
+  );
+
+  typed.delete(
+    '/auth/me',
+    {
+      config: { rateLimit: authRateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Delete the account and everything it owns; asks for the password again',
+        body: z.object({ password: z.string().min(1).max(128) }),
+        response: { 204: z.null(), 401: ErrorResponse, 409: ErrorResponse },
+      },
+    },
+    async (request, reply) => {
+      await service.deleteAccount(request.user.id, request.body.password);
+      return reply.code(204).send(null);
+    },
+  );
+
   typed.get(
     '/auth/me',
     {

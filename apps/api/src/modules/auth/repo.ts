@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { athletes, authIdentities, refreshTokens, users } from '../../db/schema.js';
+import { athletes, authIdentities, passwordResets, refreshTokens, users } from '../../db/schema.js';
 
 export type AuthProvider = 'password' | 'google' | 'apple';
 
@@ -29,7 +29,22 @@ export interface RefreshRow {
   revokedAt: Date | null;
 }
 
+export interface PasswordResetRow {
+  id: string;
+  userId: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+}
+
 export interface AuthRepo {
+  /** New password hash; the caller revokes sessions, this only writes (COM-62). */
+  setPassword(userId: string, passwordHash: string): Promise<void>;
+  /** Removes the user; athletes, plans and history follow through the foreign keys. */
+  deleteUser(userId: string): Promise<boolean>;
+  insertPasswordReset(row: { userId: string; tokenHash: string; expiresAt: Date }): Promise<void>;
+  findPasswordResetByHash(tokenHash: string): Promise<PasswordResetRow | undefined>;
+  /** Spends a reset token; returns false when it was already spent (a replay). */
+  markPasswordResetUsed(id: string): Promise<boolean>;
   findUserByEmail(email: string): Promise<UserRow | undefined>;
   findUserById(id: string): Promise<UserRow | undefined>;
   /** Creates the user and its first identity in one transaction. */
@@ -214,6 +229,41 @@ export function drizzleAuthRepo(db: Db): AuthRepo {
         .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)))
         .returning({ id: refreshTokens.id });
       return rows.length;
+    },
+    async setPassword(userId, passwordHash) {
+      await db
+        .update(users)
+        .set({ passwordHash, updatedAt: new Date() })
+        .where(eq(users.id, userId));
+    },
+    async deleteUser(userId) {
+      const rows = await db.delete(users).where(eq(users.id, userId)).returning({ id: users.id });
+      return rows.length > 0;
+    },
+    async insertPasswordReset(row) {
+      await db.insert(passwordResets).values(row);
+    },
+    async findPasswordResetByHash(tokenHash) {
+      const [row] = await db
+        .select({
+          id: passwordResets.id,
+          userId: passwordResets.userId,
+          expiresAt: passwordResets.expiresAt,
+          usedAt: passwordResets.usedAt,
+        })
+        .from(passwordResets)
+        .where(eq(passwordResets.tokenHash, tokenHash))
+        .limit(1);
+      return row;
+    },
+    async markPasswordResetUsed(id) {
+      // Conditional on `used_at is null`, so two requests racing with the same link cannot both win.
+      const rows = await db
+        .update(passwordResets)
+        .set({ usedAt: new Date() })
+        .where(and(eq(passwordResets.id, id), isNull(passwordResets.usedAt)))
+        .returning({ id: passwordResets.id });
+      return rows.length > 0;
     },
   };
 }

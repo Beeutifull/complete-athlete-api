@@ -56,3 +56,26 @@ Reset lozinke, verifikacija emaila, promena lozinke, 2FA, admin uloge. Nijedno n
 | `ACCESS_TOKEN_TTL_SEC` | 900 | 60–3600 |
 | `REFRESH_TOKEN_TTL_DAYS` | 30 | 1–365 |
 | `TRUST_PROXY` | false | `true` iza Coolify/Traefika |
+| `PASSWORD_RESET_URL` | `completeathlete://reset-password` | gde vodi link iz mejla za novu lozinku; token ide kao `?token=` (COM-62) |
+
+## 8. Lozinka: promena, zaboravljena, brisanje naloga (COM-62)
+
+Mapa tokova aplikacije (tok 03 i 16) je pokazala da auth nema ni promenu lozinke ni njenu obnovu ni
+brisanje naloga — gubitak lozinke je značio gubitak istorije treninga.
+
+| Ruta | Šta radi |
+| -- | -- |
+| `POST /auth/password` | stara + nova; **sve** sesije se odjavljuju, ovaj uređaj dobija nov par |
+| `POST /auth/forgot` | uvek 202; ako nalog postoji i ima lozinku, stiže mejl sa linkom |
+| `POST /auth/reset` | token iz linka + nova lozinka; token se troši, sve sesije se odjavljuju |
+| `DELETE /auth/me` | traži lozinku ponovo; korisnik i sve što mu pripada odlaze kroz strane ključeve |
+
+| Odluka | Zašto |
+| -- | -- |
+| `forgot` odgovara isto za postojeći i nepostojeći email | Inače je ruta spisak naloga: ko pogodi email, dobije potvrdu. Bez mejla i bez razlike u odgovoru. |
+| Token za reset se čuva kao **sha256**, kao i refresh token | Sirov token živi u jednom mejlu i nigde drugde; ko pročita bazu ne može da ga iskoristi. Tabela `password_resets` je zasebna — refresh token nosi porodicu i rotaciju, reset nosi rok i jednu upotrebu. |
+| Istekao, potrošen i izmišljen token padaju **istom porukom** | Poruka koja kaže „ovaj je već potrošen" je potvrda da je token nekad postojao. |
+| Trošenje tokena je uslovni UPDATE (`used_at is null`) | Dva zahteva sa istim linkom u istoj sekundi ne mogu oba da prođu. |
+| Promena i reset lozinke **odjavljuju sve sesije** | Promena lozinke je najčešće reakcija na nešto; sesije koje su možda tuđe ne smeju da prežive. Promena ovom uređaju odmah da nov par, da atleta ne ispadne iz aplikacije koju drži u ruci. |
+| Brisanje traži lozinku ponovo | Ukraden telefon sa otvorenom sesijom ne sme da bude dovoljan da nestane godina istorije. |
+| Mejl ide kroz `Mailer` interfejs sa konzolnim transportom | Provajder (Resend, Postmark, SES) traži nalog i DNS, pa se bira uz staging (COM-28). Do tada link stiže u log; testovi ga čitaju iz memorijskog transporta. |

@@ -20,6 +20,8 @@ export const Config = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     /** Behind Traefik/Coolify the client IP is in X-Forwarded-For; needed for correct rate limiting. */
     TRUST_PROXY: z.stringbool().default(false),
+    /** Where the password reset link points: the app's deep link, or a web page that opens it (COM-62). */
+    PASSWORD_RESET_URL: z.string().min(1).default('completeathlete://reset-password'),
   })
   .refine((c) => c.NODE_ENV !== 'production' || c.DATABASE_URL !== undefined, {
     message: 'DATABASE_URL is required when NODE_ENV=production',

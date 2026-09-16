@@ -35,6 +35,7 @@ const app = await buildApp({
     refreshTtlDays: config.REFRESH_TOKEN_TTL_DAYS,
   },
   trustProxy: config.TRUST_PROXY,
+  resetUrl: config.PASSWORD_RESET_URL,
 });
 if (!config.JWT_SECRET) app.log.warn('JWT_SECRET not set: using the development secret');
 if (!handle) app.log.warn('DATABASE_URL not set: running without a database');
