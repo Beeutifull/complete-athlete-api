@@ -210,3 +210,46 @@ describe('predlog čeka odgovor, a prihvaćen menja sesiju (dokument 13 §4)', (
     expect(after.json().session.phase).not.toBe('DELOAD');
   });
 });
+
+describe('nivo 3: dva do tri dana bez tegova, pa nazad kroz laku nedelju (dokument 13 §4)', () => {
+  it('bol uz već visok umor diže predlog na nivo 3', async () => {
+    // dva dana sa prijavom bola u kolenu: kategorija Bol nosi dva poena (dokument 13 §2, B1)
+    for (const date of [shift(-1), TODAY]) {
+      const day = await get(`/athletes/${athleteId}/workouts/today?date=${date}`);
+      const workoutId = day.json().workout.id as string;
+      await post(`/workouts/${workoutId}/start`, { checkIn: tired });
+      const report = await post(`/workouts/${workoutId}/pain`, {
+        joint: 'knee_l',
+        class: 'BOL_U_ZGLOBU',
+        severity: 4,
+        exerciseId: 'back_squat',
+      });
+      expect(report.statusCode).toBe(201);
+    }
+
+    const today = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    const fatigue = today.json().fatigue as {
+      level: number;
+      deload: { status: string; level: number } | null;
+    };
+    expect(fatigue.level).toBe(3);
+    expect(fatigue.deload).toMatchObject({ status: 'PROPOSED', level: 3 });
+  });
+
+  it('prihvaćen nivo 3 sklanja tegove sa dana, umesto da ih samo olakša', async () => {
+    const answer = await post(`/athletes/${athleteId}/deload`, { action: 'ACCEPT' });
+    expect(answer.json().deload).toMatchObject({ status: 'ACTIVE', level: 3 });
+
+    // sesija koju je atleta već započeo ostaje njegova; odmor kreće od sledećeg dana
+    const started = await get(`/athletes/${athleteId}/workouts/today?date=${TODAY}`);
+    expect(started.json().workout.status).toBe('IN_PROGRESS');
+
+    const next = await get(`/athletes/${athleteId}/workouts/today?date=${shift(1)}`);
+    const sections = (next.json().session.sections as { type: string }[]).map((s) => s.type);
+    // nema serija snage: dan je mobilnost, ne lakša sesija snage
+    expect(sections).not.toContain('MAIN_STRENGTH');
+    expect(sections).not.toContain('ACCESSORY');
+    expect(sections).toContain('MOBILITY');
+    expect(next.json().workout.sessionId).toBe('R');
+  });
+});

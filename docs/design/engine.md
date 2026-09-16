@@ -622,7 +622,38 @@ Auth ograničenje od deset pokušaja u minutu je globalna konstanta, pa je fajl 
 dobijao 429 koji se dalje čitao kao 401. Kad aplikacija dobije `rateLimitMax` (samo testovi), isti
 broj sada važi i za prijavu i registraciju.
 
-## 34. Šta ostaje
+## 34. Nalazi iz recenzije, treći deo: oznaka koja se sama gasi i nivo 3 (COM-55)
+
+### 34.1 Oznaka bola koja niko nije zatvorio
+
+Dokument 09 §3.2 kaže da sesija koja optereti zglob i prođe bez bola resetuje brojač. To pravilo
+nije bilo implementirano: oznaku je mogao da skine samo odgovor na pitanje posle 24–48 h. Ko ne
+odgovori, ostajao je sa PENDING oznakom **zauvek** — a dok bilo koja oznaka stoji, nijedan gate se
+ne otvara (dokument 08 §4). Jedna prijava nelagodnosti iz prve nedelje tako je mogla da zaključa
+ceo makrociklus.
+
+Dnevni prolaz sada gasi PENDING oznaku kad postoji **završena** sesija posle prijave koja je
+opteretila taj zglob i u kojoj nije bilo nove prijave. ACTIVE oznake se ne diraju: one imaju svoju
+reviziju posle sedam dana (dokument 09 §4.4) i njih atleta aktivno zaobilazi.
+
+### 34.2 Nivo 3 je odmor, ne lakša nedelja
+
+Dokument 13 §4 traži „2–3 dana bez tegova (hodanje, mobilnost, opciono Zone 2), pa **obavezno nivo
+2** kao ulaz nazad". Do sada je nivo 3 vodio u istu DELOAD fazu kao nivo 2 — dakle u lakši trening
+snage, tamo gde dokument traži da tegova nema.
+
+| Šta | Kako sada |
+| -- | -- |
+| Dok odmor traje (< 3 dana) | plan servira sesiju mobilnosti umesto snage; sesija snage isplanirana za taj dan se odbacuje |
+| Sesija koju je atleta već započeo | ostaje njegova — odmor kreće od sledećeg dana |
+| Izostale sesije snage u tom prozoru | ne ulaze u compliance signale (`excusedCompliance`), jer ih je aplikacija sama sklonila |
+| Izlaz | dva check-ina zaredom ≥ 18 i bez nove oznake bola → **nivo 2**, nikad pravo na pun plan |
+
+Uz to, predlog koji je „prerastao" svoj nivo više ne stoji na starom broju: predlog na nivou 2 se
+podiže na 3 dok čeka odgovor, a laka nedelja koja već traje prelazi u odmor od tog dana — to je
+baš slučaj iz dokumenta 13 §8: „laka nedelja nije vratila spremnost i koleno se javilo dva puta".
+
+## 35. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

@@ -193,3 +193,73 @@ export function deloadExit(input: DeloadExitInput): DeloadExit {
     reason: `Laka nedelja traje; do sada ${input.days} od ${DELOAD_DAYS} dana.`,
   };
 }
+
+// ------------------------------------------------- level 3 (document 13 §4)
+
+/** Whole days between two ISO dates; the same arithmetic the pain flow uses. */
+function daysBetweenIso(from: string, to: string): number {
+  return Math.round(
+    (Date.parse(`${to.slice(0, 10)}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)) /
+      86_400_000,
+  );
+}
+
+/** Days without weights at level 3: "dva do tri dana bez tegova" (document 13 §4). */
+export const DELOAD_REST_DAYS = 3;
+/** Check-ins at or above this, two in a row, end the rest (document 13 §4). */
+export const DELOAD_LEVEL3_EXIT_SCORE = 18;
+
+/**
+ * Is the level-3 rest window running today? Level 3 is not a lighter week but two to three days
+ * with no weights at all, and the plan serves mobility instead of strength while it lasts.
+ */
+export function deloadResting(
+  deload: { level: number; status: string; startedOn?: string | undefined } | undefined,
+  today: string,
+): boolean {
+  if (deload?.level !== 3 || deload.status !== 'ACTIVE' || !deload.startedOn) return false;
+  return daysBetweenIso(deload.startedOn, today) < DELOAD_REST_DAYS;
+}
+
+export interface Level3ExitInput {
+  /** Days since the rest started. */
+  days: number;
+  /** Check-in scores since the rest started, oldest first. */
+  checkInScores: readonly number[];
+  /** A pain flag raised after the rest began; document 13 §4 keeps the athlete out until it clears. */
+  newPainFlag: boolean;
+}
+
+/**
+ * The way back from level 3 (document 13 §4): "posle odmora obavezno nivo 2 kao ulaz nazad".
+ * Never straight back to the plan — the light week is the entry, and that is the whole point of
+ * the step: the athlete who needed three days off does not return to full training on day four.
+ */
+export function deloadLevel3Exit(input: Level3ExitInput): { toLevel2: boolean; reason: string } {
+  if (input.days < DELOAD_REST_DAYS) {
+    return {
+      toLevel2: false,
+      reason: `Odmor traje do ${DELOAD_REST_DAYS}. dana: hodanje, mobilnost i lagan bicikl.`,
+    };
+  }
+  if (input.newPainFlag) {
+    return {
+      toLevel2: false,
+      reason: 'Novi bol tokom odmora. Ostajemo bez tegova i javi se stručnjaku pre povratka.',
+    };
+  }
+  const recovered =
+    input.checkInScores.length >= 2 &&
+    input.checkInScores.slice(-2).every((score) => score >= DELOAD_LEVEL3_EXIT_SCORE);
+  if (!recovered) {
+    return {
+      toLevel2: false,
+      reason: `Čekamo dva check-ina zaredom na ${DELOAD_LEVEL3_EXIT_SCORE} ili više; do tada bez tegova.`,
+    };
+  }
+  return {
+    toLevel2: true,
+    reason:
+      'Dva check-ina zaredom iznad 18 posle odmora. Vraćamo se kroz laku nedelju, ne odmah na pun plan.',
+  };
+}

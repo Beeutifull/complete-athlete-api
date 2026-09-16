@@ -41,8 +41,11 @@ fi
 echo "2/4 starting a fresh Postgres 18"
 # shellcheck disable=SC2086
 docker run -d --name "$RESTORED" $netflag -e POSTGRES_PASSWORD=restore -e POSTGRES_DB=restored "$PG_IMAGE" >/dev/null
+# `pg_isready` answers for the image's bootstrap server too, which runs on the socket while the
+# real database is still being created — and then pg_restore fails with `database "restored" does
+# not exist`. Asking for the database over TCP is the first moment the real server is up (COM-55).
 i=0
-until docker exec "$RESTORED" pg_isready -U postgres -d restored >/dev/null 2>&1; do
+until docker exec "$RESTORED" psql -h 127.0.0.1 -U postgres -d restored -tAc 'select 1' >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -gt 60 ] && { echo "postgres did not start"; exit 1; }; sleep 1
 done
 

@@ -23,8 +23,11 @@ let auth: { authorization: string };
 const get = (url: string) => app.inject({ method: 'GET', url, headers: auth });
 const post = (url: string, payload: unknown = {}) =>
   app.inject({ method: 'POST', url, headers: auth, payload });
+const put = (url: string, payload: unknown) =>
+  app.inject({ method: 'PUT', url, headers: auth, payload });
 
 interface Slot {
+  painFlag?: boolean;
   exerciseId: string;
   loadKg?: number;
   substitutedFor?: string;
@@ -34,7 +37,7 @@ interface Slot {
 const slotsOf = (body: { session: { sections: { slots: Slot[] }[] } | null }) =>
   (body.session?.sections ?? []).flatMap((s) => s.slots);
 
-async function athleteWithPlan(email: string) {
+async function athleteWithPlan(email: string, startDate = '2026-09-14') {
   const reg = await app.inject({
     method: 'POST',
     url: '/auth/register',
@@ -58,10 +61,21 @@ async function athleteWithPlan(email: string) {
   });
   await post(`/athletes/${id}/assignments`, {
     templateId: 'hybrid_return_foundation_v1',
-    startDate: '2026-09-14',
+    startDate,
   });
   return id;
 }
+
+const TODAY = new Date().toISOString().slice(0, 10);
+const shift = (days: number) =>
+  new Date(Date.parse(`${TODAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+/** Ponedeljak ove nedelje; plan počinje danom prve sesije (dokument 07 §2). */
+const MONDAY = (() => {
+  const d = new Date(`${TODAY}T00:00:00Z`);
+  return shift(-((d.getUTCDay() + 6) % 7));
+})();
+const fromMonday = (days: number) =>
+  new Date(Date.parse(`${MONDAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 const reportKnee = (workoutId: string, severity = 4) =>
   post(`/workouts/${workoutId}/pain`, {
@@ -365,5 +379,55 @@ describe('crvene zastavice prate svaku prijavu na kolenu (dokument 09 §9.6)', (
     expect((due.json().painQuestions as { joint: string }[]).map((q) => q.joint)).toContain(
       'elbow',
     );
+  });
+});
+
+describe('oznaka koja se sama gasi kad zglob prođe sesiju bez bola (dokument 09 §3.2)', () => {
+  it('PENDING oznaka pada kad kasnija završena sesija optereti zglob bez nove prijave', async () => {
+    // plan kreće dve nedelje pre ovog ponedeljka, da bi prošle sesije imale gde da stanu
+    const id = await athleteWithPlan('quiet-joint@example.com', fromMonday(-14));
+
+    // ponedeljak prošle nedelje: prijava nelagodnosti preko praga → oznaka PENDING
+    const first = await get(`/athletes/${id}/workouts/today?date=${fromMonday(-7)}`);
+    const firstWorkout = first.json().workout.id as string;
+    await post(`/workouts/${firstWorkout}/start`, {});
+    const report = await post(`/workouts/${firstWorkout}/pain`, {
+      joint: 'knee_l',
+      class: 'NELAGODNOST',
+      severity: 4,
+      exerciseId: 'back_squat',
+    });
+    expect(report.json().flag.status).toBe('PENDING');
+
+    // kasnija sesija koja opterećuje koleno, završena, bez ijedne prijave
+    const later = await get(`/athletes/${id}/workouts/today?date=${fromMonday(-4)}`);
+    const laterWorkout = later.json().workout.id as string;
+    const started = await post(`/workouts/${laterWorkout}/start`, {});
+    const sets = (started.json().sets as { id: string; exerciseId: string }[]).filter(
+      (set) => set.exerciseId === 'split_squat' || set.exerciseId === 'back_squat',
+    );
+    expect(sets.length).toBeGreaterThan(0);
+    for (const set of sets) {
+      await put(`/workouts/${laterWorkout}/sets/${set.id}`, {
+        actualReps: 8,
+        actualKg: 40,
+        rpe: 7,
+        completed: true,
+      });
+    }
+    expect((await post(`/workouts/${laterWorkout}/finish`, {})).statusCode).toBe(200);
+
+    // dnevni prolaz na stvarni dan skida oznaku; do sada je to mogao samo odgovor na pitanje
+    const today = await get(`/athletes/${id}/workouts/today`);
+    expect(today.statusCode).toBe(200);
+    const flags = today.json().session
+      ? slotsOf(today.json()).filter((slot) => slot.painFlag === true)
+      : [];
+    expect(flags).toHaveLength(0);
+    // i gate-ovi više nisu zaključani zbog nje
+    const blocked = (today.json().gates as { reason: string }[]).filter((g) =>
+      g.reason.includes('knee_l'),
+    );
+    expect(blocked).toHaveLength(0);
   });
 });
