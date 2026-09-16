@@ -488,7 +488,80 @@ nedelju 8 sa `repeated: true` i `attempting: "8->9"`; sesija te nedelje završen
 `HOLD` sa razlogom „bez programiranog skoka"; podsetnik se vidi u planskoj nedelji 9 zajedno sa
 izmerenim `lsiQuad`.
 
-## 31. Šta ostaje
+## 31. VO2max intervali (COM-57)
+
+COM-56 je pustio `unlocks.replace` u pogon, pa subotnji Zone 2 blok od nedelje 9 zaista može da
+postane intervalna sesija. Ovde stiže i sam **recept**: koji protokol, koliko od nedelje sme da
+uzme, i kada popušta pred Zone 2.
+
+### 31.1 Modul
+
+`intervals.ts` je čista aritmetika nad planom i atletinim brojevima; da li su intervali uopšte
+dozvoljeni odlučuje gate (dokument 08 §4), pre svega ovoga.
+
+| Faza | Protokol | Rad + oporavak |
+| -- | -- | -- |
+| SHORT (ned 9–10) | 6 × 1 min @ ≥ 90% HRmax / 2 min lagano | 18 min |
+| LONG (ned 11–12) | 4 × 4 min @ 90–95% / 3 min @ ~70% | 28 min |
+
+Puls rada se računa iz **HRmax**, ne iz Zone 2 prozora: za referentnog atletu (HRmax 184) to je
+166–184 bpm, dok Zone 2 stoji na 110–129. Kratki oporavak nema ciljani puls, jer bi broj napisan uz
+„lagano" pozvao atletu da ga juri.
+
+### 31.2 Tri pravila koja menjaju dozu
+
+1. **Udeo od 20%** (dokument 08 §4.2). Intervalno vreme, oporavak uključen, ne sme da pređe petinu
+   nedeljnog aerobnog vremena. Varijabla je **broj serija**, ne dužina rada — dužina je ono što
+   sesiju čini VO2max sesijom. Laka nedelja od 100 min tako daje 2 × 4 min umesto 4 × 4, a nedelja
+   u kojoj ni dve serije ne staju ostaje čist Zone 2.
+2. **Dan mora da izdrži.** Check-in ispod 18, bol u donjem delu ili crvena zastavica na kolenu
+   vraćaju subotu na „Zone 2 iste dužine". Ovo se ne pravi kao nova doza nego tako što se zamena
+   gate-a **ne primeni**: tada ostaje slot koji plan ionako ima, sa svojim pulsnim prozorom i
+   svojim RPE. Fallback koji bi engine sam sastavljao bio bi treći opis istog Zone 2 bloka.
+3. **SHORT → LONG na kraju nedelje 10.** Obe sesije završene, nijedna iznad RPE 8, nema flaga na
+   kolenu. Sesija bez upisanog RPE nije dokaz da je bila laka, pa ne unapređuje. Odluka se donosi
+   kad se otvori planska nedelja i ponavlja se nedeljno dok stoji SHORT, jer gate koji intervale
+   uopšte pušta može da se otvori kasno — jedna prilika u nedelji 11 bi tada zaključala plan.
+
+Samo sesija koja je **stvarno** vozila intervale ulazi u tu odluku: ista subota može biti Zone 2
+zbog niskog check-ina, i to ne govori ništa o tome kako atleta podnosi tešku verziju. Zato `finish`
+beleži sesiju u stanje tek kad razrešena sesija ima intervalni blok.
+
+### 31.3 Ista sesija na oba kraja
+
+Najskuplji nalaz ovog tiketa nije u intervalima nego u onome što je COM-56 uveo: serije se čuvaju
+po **indeksu sekcije i slota**, a `finish` je sesiju razrešavao bez `openGates`. Gate koji doda
+sekciju (POWER sa skokom u sesiji B) pomera sve iza sebe za jedno mesto, pa bi pravilo jedne vežbe
+sudilo serijama druge — tiho, bez greške u odgovoru, vidljivo tek u težini koju plan ponudi sledeće
+nedelje. `finish` sada razrešava istim ulazima kao `today`: gate-ovi, faza intervala, deload,
+aerobni minuti i check-in te sesije. Integracioni test to hvata: bez ispravke isti potisak dobija
+`DECREASE` umesto `INCREASE`.
+
+Uz to je ujednačeno koju nedelju gate efekti čitaju. Odluka o gate-u ide po **kalendarskoj** nedelji
+(dokument 08 §3), pa i efekti moraju: gate koji stoji otvoren ne sme da bude nem samo zato što plan
+ponavlja nedelju. `ResolveInput.calendarWeek` nosi taj broj, a bez njega se koristi planska nedelja,
+za pozivaoce koji produžetke ne vode.
+
+### 31.4 Nedelja plana mora da počne danom prve sesije
+
+Uz testove je ispao i treći nalaz. Nedelja plana se broji od `startDate`, a re-planiranje unutar
+nedelje (dokument 07 §2) kreće od **ponedeljka**. Ako se plan dodeli u sredu, nedelja ima pet dana
+za šest sesija, pa poslednja u redosledu — subotnja C, ona sa aerobnim blokom — ispada svake nedelje,
+tiho. `POST /athletes/:id/assignments` zato odbija datum koji nije dan na koji pada prva sesija iz
+`dayMapping`, uz poruku koja taj dan imenuje. Jeftinije je odbiti datum nego izgubiti subotu.
+
+### 31.5 Testovi
+
+Engine: protokoli i puls iz HRmax, ostatak sesije kao Zone 2, udeo od 20% skraćuje serije pa otkazuje
+sesiju, zamena pri niskom check-inu / bolu / crvenoj zastavici (rame ne dira bicikl), i pet uslova
+prelaska SHORT → LONG. Resolve: faza iz stanja bira protokol, laka nedelja skraćuje blok, zatvoren
+gate ne donosi ništa.
+
+API (pravo vreme): izgrađena aerobna baza od dve nedelje plus drift test otvaraju gate i subota
+dobija 6 × 1 min na 166+ bpm; check-in upisan na startu iste sesije vraća blok na Zone 2 iste
+dužine, sa pulsom i RPE iz plana.
+
+## 32. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

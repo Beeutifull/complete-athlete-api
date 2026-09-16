@@ -27,7 +27,15 @@ let athleteId = '';
 const TODAY = new Date().toISOString().slice(0, 10);
 const shift = (days: number) =>
   new Date(Date.parse(`${TODAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const START = shift(-21);
+/** Poslednji ponedeljak: plan počinje danom prve sesije (dokument 07 §2). */
+const MONDAY = (() => {
+  const d = new Date(`${TODAY}T00:00:00Z`);
+  return shift(-((d.getUTCDay() + 6) % 7));
+})();
+/** Tri nedelje pre tog ponedeljka, pa je danas u nedelji 4. */
+const START = new Date(Date.parse(`${MONDAY}T00:00:00Z`) - 21 * 86_400_000)
+  .toISOString()
+  .slice(0, 10);
 
 const get = (url: string) => app.inject({ method: 'GET', url, headers: auth });
 const post = (url: string, payload: unknown = {}) =>

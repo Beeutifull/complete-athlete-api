@@ -47,6 +47,25 @@ export const ResolvedSlot = z.object({
   restSec: z.number().int().nonnegative().optional(),
   tempo: z.string().optional(),
   hr: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+  /**
+   * VO2max interval block inside an aerobic slot (document 08 §4.2). `minutes` on the slot stays
+   * the whole session; this says how much of it is the hard part and what the rest is.
+   */
+  intervals: z
+    .object({
+      stage: z.enum(['SHORT', 'LONG']),
+      reps: z.number().int().positive(),
+      workMinutes: z.number().positive(),
+      recoverMinutes: z.number().positive(),
+      workHr: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+      /** Only the long protocol prescribes a recovery intensity; short recovery is simply easy. */
+      recoverHr: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+      /** Work plus recovery, the number the 20% weekly cap limits. */
+      minutes: z.number().positive(),
+      /** Zone 2 minutes around the block, so the session still adds up. */
+      easyMinutes: z.number().nonnegative(),
+    })
+    .optional(),
   cadence: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
   source: z.string().optional(),
   aclNote: z.string().optional(),

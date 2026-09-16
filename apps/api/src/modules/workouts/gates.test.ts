@@ -26,8 +26,15 @@ let athleteId = '';
 const TODAY = new Date().toISOString().slice(0, 10);
 const shift = (days: number) =>
   new Date(Date.parse(`${TODAY}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-/** Ponedeljak nedelje 1 je 56 dana pre danas, pa je danas u nedelji 9. */
-const START = shift(-56);
+/** Poslednji ponedeljak: plan počinje danom prve sesije (dokument 07 §2). */
+const MONDAY = (() => {
+  const d = new Date(`${TODAY}T00:00:00Z`);
+  return shift(-((d.getUTCDay() + 6) % 7));
+})();
+/** Dan 1 plana je osam nedelja pre tog ponedeljka, pa je danas u kalendarskoj nedelji 9. */
+const START = new Date(Date.parse(`${MONDAY}T00:00:00Z`) - 56 * 86_400_000)
+  .toISOString()
+  .slice(0, 10);
 
 interface Gate {
   id: string;

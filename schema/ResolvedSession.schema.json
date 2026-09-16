@@ -177,6 +177,84 @@
                   "minItems": 2,
                   "maxItems": 2
                 },
+                "intervals": {
+                  "type": "object",
+                  "properties": {
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "SHORT",
+                        "LONG"
+                      ]
+                    },
+                    "reps": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "workMinutes": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "recoverMinutes": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "workHr": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "recoverHr": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "minutes": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "easyMinutes": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "stage",
+                    "reps",
+                    "workMinutes",
+                    "recoverMinutes",
+                    "workHr",
+                    "minutes",
+                    "easyMinutes"
+                  ]
+                },
                 "cadence": {
                   "type": "array",
                   "prefixItems": [

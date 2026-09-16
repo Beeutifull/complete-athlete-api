@@ -19,6 +19,7 @@ import {
   type Decision,
   type DeloadState,
   decide,
+  decideStage,
   deloadActive,
   deloadExit,
   deloadReturnLoad,
@@ -29,6 +30,7 @@ import {
   type GateSpec,
   gateReminders,
   gateValues,
+  INTERVAL_STAGE_WEEK,
   isRepeatedWeek,
   KNEE_RED_FLAG_QUESTIONS,
   type LiftSession,
@@ -546,6 +548,10 @@ export function workoutService(
             values: gateValues(g),
           })),
         };
+        // Document 08 §4.2: the SHORT block ends with week 10 and the next week decides what
+        // follows. Re-decided once a week rather than once ever, because the gate that lets
+        // intervals in at all may open late.
+        stored = decideIntervals(stored, weekIndex, date);
         if (weekIndex > 1) {
           stored = withFatigue(stored, read.assessment, date);
           stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
@@ -573,7 +579,9 @@ export function workoutService(
           await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
         }
       }
-      const live = liveSafety(athlete, stored, exercises);
+      // The check-in belongs to the session that is already running: intervals give way to Zone 2
+      // below 18 (document 08 §4.2), and before the athlete starts there is nothing to read.
+      const live = liveSafety(athlete, stored, exercises, todays?.checkIn ?? undefined);
       const zone2Minutes = stateZone2Minutes(stored, weekIndex);
       const state = {
         loads: stateLoads(stored),
@@ -582,6 +590,7 @@ export function workoutService(
         returnCaps: stateReturnCaps(stored),
         deloadActive: deloadActive(stored, date),
         ...(zone2Minutes ? { zone2Minutes } : {}),
+        ...(stored.intervals ? { intervalStage: stored.intervals.stage } : {}),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
       };
@@ -589,6 +598,7 @@ export function workoutService(
         template,
         blockId: located.blockId,
         weekIndex: located.weekInBlock,
+        calendarWeek,
         sessionId,
         date,
         athlete: {
@@ -937,23 +947,41 @@ export function workoutService(
         content.skills(),
       ]);
       const athlete = await access.assertAccess(userId, workout.athleteId);
-      const { slotRules } = resolveDetailed({
+      // The calendar week the session was planned in, so the gates that shaped it shape it again.
+      const calendarWeek = Math.floor(daysBetween(assignment.startDate, workout.plannedOn) / 7) + 1;
+      const { session: planned, slotRules } = resolveDetailed({
         template,
         blockId: workout.blockId,
         weekIndex: workout.weekIndex,
+        calendarWeek,
         sessionId: workout.sessionId,
         date: workout.plannedOn,
         athlete: {
           parameterValues: assignment.parameterValues as ParameterValues,
           exercises,
           skills: skills as ReadonlyMap<string, SkillLadderSpec>,
+          // The same inputs the session was planned with. `openGates` in particular decides the
+          // **structure** (document 08 §4): a gate that added a slot when the athlete saw the
+          // session must add it here too, or every rule after it would judge another exercise's
+          // sets — the sets are stored by section and slot index.
           state: {
             loads: stateLoads(state),
             durations: stateDurations(state),
             skillLevels: stateSkillLevels(state),
             returnCaps: stateReturnCaps(state),
+            deloadActive: workout.phase === 'DELOAD',
+            ...(stateZone2Minutes(state, planWeekOf(template, workout.blockId, workout.weekIndex))
+              ? {
+                  zone2Minutes: stateZone2Minutes(
+                    state,
+                    planWeekOf(template, workout.blockId, workout.weekIndex),
+                  ),
+                }
+              : {}),
+            ...(state.intervals ? { intervalStage: state.intervals.stage } : {}),
+            ...(state.openGates ? { openGates: state.openGates } : {}),
           },
-          live: liveSafety(athlete, state, exercises),
+          live: liveSafety(athlete, state, exercises, workout.checkIn ?? undefined),
         },
       });
 
@@ -968,10 +996,7 @@ export function workoutService(
       const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
       // Was this session planned in a week the plan is repeating (document 08 §3)? Derived from
       // the day it was planned for, so it stays true when the athlete finishes the session late.
-      const repeatedWeek = isRepeatedWeek(
-        state.phase?.checks,
-        Math.floor(daysBetween(assignment.startDate, workout.plannedOn) / 7) + 1,
-      );
+      const repeatedWeek = isRepeatedWeek(state.phase?.checks, calendarWeek);
       const at = new Date();
       const decisions: ExerciseDecision[] = [];
 
@@ -1051,6 +1076,25 @@ export function workoutService(
             : {}),
         });
         decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
+      }
+
+      // An interval session only counts towards SHORT → LONG if it really ran intervals: the
+      // same Saturday can be Zone 2 instead (document 08 §4.2), and that says nothing about how
+      // the athlete handles the hard version.
+      if (planned.sections.some((section) => section.slots.some((slot) => slot.intervals))) {
+        const cardio = await repo.cardioForWorkout(workoutId);
+        const logged = {
+          on: workout.plannedOn,
+          rpe: cardio.find((c) => c.rpe !== null)?.rpe ?? null,
+        };
+        state = {
+          ...state,
+          intervals: {
+            stage: state.intervals?.stage ?? 'SHORT',
+            ...state.intervals,
+            sessions: [...(state.intervals?.sessions ?? []), logged].slice(-4),
+          },
+        };
       }
 
       // The session that just ended moved the signals, so today's reading is stale (document 13 §2).
@@ -1392,6 +1436,49 @@ function checkPhase(
   };
 }
 
+/** Interval sessions of the SHORT block that the promotion may read (document 08 §4.2). */
+const INTERVAL_WINDOW_DAYS = 14;
+/** One session a week over the two SHORT weeks. */
+const INTERVAL_SHORT_SESSIONS = 2;
+
+/**
+ * SHORT → LONG (document 08 §4.2), run when a plan week opens. Only sessions that really ran
+ * intervals count: a Saturday that fell back to Zone 2 because of a low check-in is not evidence
+ * that the athlete handled the hard version.
+ */
+function decideIntervals(state: AssignmentState, planWeek: number, today: string): AssignmentState {
+  if (planWeek <= INTERVAL_STAGE_WEEK) return state;
+  const current = state.intervals;
+  if (current?.stage === 'LONG' || current?.decidedWeek === planWeek) return state;
+
+  const sessions = (current?.sessions ?? [])
+    .filter((s) => daysBetween(s.on, today) <= INTERVAL_WINDOW_DAYS)
+    .map((s) => ({ completed: true, rpe: s.rpe }));
+  // Nothing to judge yet: the gate may have opened late, and locking the plan to SHORT because
+  // the block never happened would keep it there for the rest of the macrocycle.
+  if (sessions.length === 0) return state;
+
+  const knee = [...painfulJoints(state), ...activeRedFlagJoints(state)].some((joint) =>
+    joint.startsWith('knee'),
+  );
+  const result = decideStage({
+    stage: current?.stage ?? 'SHORT',
+    sessions,
+    planned: INTERVAL_SHORT_SESSIONS,
+    kneeFlag: knee,
+  });
+  return {
+    ...state,
+    intervals: {
+      ...current,
+      stage: result.stage,
+      decidedOn: today,
+      decidedWeek: planWeek,
+      reason: result.reason,
+    },
+  };
+}
+
 /**
  * A deload has to end on its own (document 13 §4, §5). Seven days and three check-ins at 18 or
  * above close it, and every exercise comes back at 95% of the weight it had before — never above
@@ -1594,7 +1681,9 @@ function liveSafety(
   athlete: AthleteRow,
   state: AssignmentState,
   exercises?: ReadonlyMap<string, Exercise>,
+  checkIn?: CheckIn | undefined,
 ): LiveSafety {
+  const score = checkIn ? readinessSignal(checkIn).score : undefined;
   return {
     restrictions: athlete.profile.restrictions,
     clinicianClearance: athlete.profile.clinicianClearance,
@@ -1602,5 +1691,6 @@ function liveSafety(
     painfulExerciseIds: [...painfulExerciseIds(state, exercises?.values())],
     painJoints: painfulJoints(state),
     redFlagJoints: activeRedFlagJoints(state),
+    ...(score !== undefined ? { checkInScore: score } : {}),
   };
 }

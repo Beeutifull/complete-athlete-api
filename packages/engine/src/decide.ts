@@ -241,6 +241,14 @@ export function decide(input: DecideInput): Decision {
           'Aerobni minuti ulaze u nedeljni zbir. Doza za sledeću nedelju se računa na kraju ove.',
       };
       break;
+    case 'vo2_interval':
+      // Same for intervals: the protocol changes at the end of the SHORT block, not per session
+      // (document 08 §4.2). Nothing about today's sets moves it.
+      decision = {
+        action: 'HOLD',
+        reason: 'Intervalna sesija je odrađena. Protokol se menja na kraju kratkog bloka.',
+      };
+      break;
     default:
       decision = {
         action: 'DEFER',

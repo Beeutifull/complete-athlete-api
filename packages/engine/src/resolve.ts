@@ -17,6 +17,12 @@ import type {
   WeekOverride,
 } from '@complete-athlete/domain';
 import { DELOAD_MAX_RPE, deloadLoad, deloadSets, deloadZone2Band } from './deload.js';
+import {
+  type IntervalPlan,
+  type IntervalStage,
+  intervalsToday,
+  planIntervals,
+} from './intervals.js';
 import { initialLoad, loadTargets } from './loads.js';
 import { redFlagBlocks } from './pain.js';
 import { incrementFor, type RoundingOptions } from './rounding.js';
@@ -46,6 +52,12 @@ export interface LiveSafety {
   painJoints?: readonly string[] | undefined;
   /** Joints with a standing red flag; a knee one stops lower-body work (document 09 §5). */
   redFlagJoints?: readonly string[] | undefined;
+  /**
+   * Today's check-in score, once the athlete has started the session. VO2max intervals give way to
+   * Zone 2 below 18 (document 08 §4.2); before the session starts there is nothing to read, and a
+   * missing check-in is not a low one.
+   */
+  checkInScore?: number | undefined;
 }
 
 export interface AthleteState {
@@ -61,6 +73,8 @@ export interface AthleteState {
   skillLevels?: Readonly<Record<string, number>> | undefined;
   /** Rule D: Zone 2 minutes per session id for this week, when the engine capped the plan. */
   zone2Minutes?: Readonly<Record<string, number>> | undefined;
+  /** Which interval protocol the plan is on (document 08 §4.2); the plan's own stage is the default. */
+  intervalStage?: IntervalStage | undefined;
   openGates?: readonly string[] | undefined;
   missingEquipment?: readonly string[] | undefined;
 }
@@ -87,6 +101,12 @@ export interface ResolveInput {
   blockId: string;
   /** Week within the block, 1-based (docs/design/database.md: block-relative). */
   weekIndex: number;
+  /**
+   * Weeks since day one, which a phase extension never moves (document 08 §3). Gates are decided
+   * against it, so their effects have to follow it too: a gate that stands open must not be inert
+   * because the plan is repeating a week. Defaults to the plan week for callers that never extend.
+   */
+  calendarWeek?: number | undefined;
   sessionId: string;
   /** Calendar date the session is planned for (YYYY-MM-DD). */
   date: string;
@@ -164,11 +184,19 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   // pain substitutions, skill ladders and load derivation. A gate must not be a side door.
   const open = new Set(input.athlete.state?.openGates ?? []);
   const planWeek = absolutePlanWeek(input.template, input.blockId, input.weekIndex);
-  const gated = applyGateEffects(session, input.template.gates ?? [], open, planWeek);
+  // The interval block is the one gate effect that also has to hold up **today** (document 08
+  // §4.2): a low check-in, lower-body pain or a knee red flag replaces it with Zone 2 of the same
+  // length. The plan's own Zone 2 slot is that fallback, so the cleanest way to say "not today" is
+  // to leave the replacement unapplied — then the athlete gets the band and the RPE the plan wrote.
+  const gateWeek = input.calendarWeek ?? planWeek;
+  ctx.intervals = intervalDose(input, gateWeek);
+  const skip =
+    ctx.intervals === undefined ? intervalGates(input.template.gates ?? []) : new Set<string>();
+  const gated = applyGateEffects(session, input.template.gates ?? [], open, gateWeek, skip);
   // A GATED exercise never reaches an ACL-restricted athlete on its own (document 10 §1). An open
   // gate **is** that exception, and only for the exercises that gate itself unlocks: everything
   // else stays behind the same wall.
-  ctx.gateUnlocked = unlockedExercises(input.template.gates ?? [], open, planWeek);
+  ctx.gateUnlocked = unlockedExercises(input.template.gates ?? [], open, gateWeek);
 
   const sections: ResolvedSection[] = gated.sections.map((section, sectionIndex) => {
     if (section.ref !== undefined) {
@@ -223,6 +251,59 @@ export function resolveDetailed(input: ResolveInput): ResolvedDetail {
   };
 }
 
+/** Gates whose unlock is an interval block: the ones `intervalDose` can put on hold for a day. */
+function intervalGates(gates: readonly Gate[]): Set<string> {
+  const ids = new Set<string>();
+  for (const gate of gates) {
+    if (gate.unlocks?.replace?.with.progression.type === 'vo2_interval') ids.add(gate.id);
+  }
+  return ids;
+}
+
+/**
+ * Today's interval dose, or nothing when the session should be plain Zone 2 (document 08 §4.2).
+ * Nothing comes back for three different reasons — no interval slot in the plan this week, a day
+ * that cannot take it, or a weekly cap that leaves too little — and all three mean the same thing
+ * to the caller: leave the plan's Zone 2 alone.
+ */
+function intervalDose(input: ResolveInput, gateWeek: number): IntervalPlan | undefined {
+  const open = new Set(input.athlete.state?.openGates ?? []);
+  const slot = (input.template.gates ?? [])
+    .filter((gate) => open.has(gate.id) && gateWeek >= gate.notBeforeWeek)
+    .map((gate) => gate.unlocks?.replace)
+    .find((replace) => replace?.with.progression.type === 'vo2_interval');
+  if (!slot || slot.session !== input.sessionId) return undefined;
+  const rule = slot.with.progression;
+  if (rule.type !== 'vo2_interval') return undefined;
+
+  const zone2 = input.athlete.parameterValues.zone2;
+  if (!zone2) return undefined;
+  const live = input.athlete.live;
+  const today = intervalsToday({
+    ...(live?.checkInScore !== undefined ? { checkInScore: live.checkInScore } : {}),
+    painJoints: (live?.painJoints ?? []).map(jointKey),
+    kneeRedFlag: (live?.redFlagJoints ?? []).some((joint) => joint.startsWith('knee')),
+  });
+  if (!today.ok) return undefined;
+
+  const block = input.template.blocks.find((b) => b.meta.id === input.blockId);
+  const week = block?.weeks.find((w) => w.index === input.weekIndex);
+  const planned = input.athlete.state?.zone2Minutes ?? week?.zone2Minutes;
+  if (!planned) return undefined;
+  const sessionMinutes = planned[input.sessionId];
+  if (sessionMinutes === undefined) return undefined;
+
+  return (
+    planIntervals({
+      stage: input.athlete.state?.intervalStage ?? rule.stage,
+      hrMax: zone2.hrMax,
+      sessionMinutes,
+      weeklyAerobicMinutes: Object.values(planned).reduce((sum, m) => sum + m, 0),
+      maxSharePct: rule.maxSharePct,
+    }) ?? undefined
+  );
+}
+
 /** Plan week of a week inside a block: gates count weeks from day one, blocks from their start. */
 export function absolutePlanWeek(
   template: ProgramTemplate,
@@ -241,13 +322,13 @@ export function absolutePlanWeek(
 export function unlockedExercises(
   gates: readonly Gate[],
   openGates: ReadonlySet<string>,
-  planWeek: number,
+  week: number,
 ): Set<string> {
   const ids = new Set<string>();
   for (const gate of gates) {
     // The same floor the effects respect: a gate open today does not unlock anything in a week
     // the athlete has already trained and is only looking back at.
-    if (!openGates.has(gate.id) || planWeek < gate.notBeforeWeek) continue;
+    if (!openGates.has(gate.id) || week < gate.notBeforeWeek) continue;
     for (const addition of gate.unlocks?.add ?? []) ids.add(addition.slot.exerciseId);
     if (gate.unlocks?.replace) ids.add(gate.unlocks.replace.with.exerciseId);
   }
@@ -256,6 +337,7 @@ export function unlockedExercises(
 
 /**
  * Rewrites a session template with what the open and closed gates ask for (document 08 §4).
+ * `week` counts from day one, like the gate decision itself.
  * `unlocks` applies when the gate stands open, `ifClosed` when it does not; a gate that is open
  * never also applies its closed branch, so the safe alternative disappears the moment the real
  * thing is allowed.
@@ -264,14 +346,17 @@ export function applyGateEffects(
   session: SessionTemplate,
   gates: readonly Gate[],
   openGates: ReadonlySet<string>,
-  planWeek: number,
+  week: number,
+  skip: ReadonlySet<string> = new Set(),
 ): SessionTemplate {
   let result = session;
   for (const gate of gates) {
+    // Neither branch: the gate's decision stands, only its effect waits for a better day.
+    if (skip.has(gate.id)) continue;
     // Neither branch exists before the gate's earliest week. The closed branch is the alternative
     // to an unlock, not a second plan: without this, week 1 would carry the safe athletics that
     // document 08 §4.3 writes for week 9 — heavier than the week the athlete is actually in.
-    if (planWeek < gate.notBeforeWeek) continue;
+    if (week < gate.notBeforeWeek) continue;
     const effect = openGates.has(gate.id) ? gate.unlocks : gate.ifClosed;
     if (!effect) continue;
     for (const addition of effect.add) {
@@ -389,6 +474,8 @@ interface Ctx {
   deload: boolean;
   /** Exercises an open gate unlocked; the only ones allowed past the GATED filter. */
   gateUnlocked: ReadonlySet<string>;
+  /** Today's interval dose, when the session has one; the aerobic slot reads it (document 08 §4.2). */
+  intervals?: IntervalPlan | undefined;
   painful: ReadonlySet<string>;
   painJoints: readonly string[];
   kneeRedFlag: boolean;
@@ -542,8 +629,12 @@ function resolveMergedSlot(
 
   const { loadKg, source } = resolveLoad(slot, exercise, ctx);
 
-  const hr =
-    p.hr && pv.zone2
+  // The interval block replaced this slot's Zone 2 prescription (document 08 §4.2). Its own band
+  // is the work band; the easy minutes around it stay Zone 2 and are described in `intervals`.
+  const intervals = rule.type === 'vo2_interval' ? ctx.intervals : undefined;
+  const hr = intervals
+    ? intervals.workHr
+    : p.hr && pv.zone2
       ? ctx.deload
         ? deloadZone2Band(pv.zone2.hrFloor)
         : ([pv.zone2.hrFloor, pv.zone2.hrCeiling] as [number, number])
@@ -570,6 +661,20 @@ function resolveMergedSlot(
     ...(p.restSec !== undefined ? { restSec: p.restSec } : {}),
     ...(p.tempo !== undefined ? { tempo: p.tempo } : {}),
     ...(hr ? { hr } : {}),
+    ...(intervals
+      ? {
+          intervals: {
+            stage: intervals.stage,
+            reps: intervals.reps,
+            workMinutes: intervals.workMinutes,
+            recoverMinutes: intervals.recoverMinutes,
+            workHr: intervals.workHr,
+            ...(intervals.recoverHr ? { recoverHr: intervals.recoverHr } : {}),
+            minutes: intervals.minutes,
+            easyMinutes: intervals.easyMinutes,
+          },
+        }
+      : {}),
     ...(source !== undefined ? { source } : {}),
     ...(aclNote !== undefined ? { aclNote } : {}),
     ...(ctx.painful.has(exercise.id) ? { painFlag: true } : {}),
@@ -581,7 +686,8 @@ function resolveMergedSlot(
         }
       : {}),
     ...(slot.alternatives.length > 0 ? { alternatives: slot.alternatives } : {}),
-    why: p.why,
+    // The plan's own sentence describes both protocols; the engine knows which one today runs.
+    why: intervals ? intervals.reason : p.why,
   };
 }
 

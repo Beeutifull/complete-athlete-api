@@ -193,6 +193,40 @@ describe('assignment', () => {
     expect(noAssessment.statusCode).toBe(409);
     expect(noAssessment.json().message).toMatch(/assessment/);
   });
+
+  it('refuses a start date that is not the day the plan week opens', async () => {
+    const other = await app.inject({
+      method: 'POST',
+      url: '/athletes',
+      headers: auth,
+      payload: { displayName: 'C', timezone: 'Europe/Belgrade' },
+    });
+    const otherId = other.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assessments`,
+      headers: auth,
+      payload: referenceAssessment,
+    });
+    // Sreda: re-planiranje unutar nedelje kreće od ponedeljka, pa bi nedelja imala pet dana za
+    // šest sesija i subotnja C bi ispadala svake nedelje, tiho (dokument 07 §2).
+    const wednesday = await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assignments`,
+      headers: auth,
+      payload: { templateId: 'hybrid_return_foundation_v1', startDate: '2026-09-16' },
+    });
+    expect(wednesday.statusCode).toBe(400);
+    expect(wednesday.json().message).toMatch(/MON/);
+
+    const monday = await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assignments`,
+      headers: auth,
+      payload: { templateId: 'hybrid_return_foundation_v1', startDate: '2026-09-14' },
+    });
+    expect(monday.statusCode).toBe(201);
+  });
 });
 
 describe('GET /workouts/today (document 07 §6)', () => {
