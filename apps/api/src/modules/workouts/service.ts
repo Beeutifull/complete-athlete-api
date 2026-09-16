@@ -123,6 +123,11 @@ export interface TodayResult {
   gates: { id: string; open: boolean; reason: string }[];
   /** Things to do outside the gym, e.g. book the assessment a gate is waiting on (document 08 §4.3). */
   reminders: GateReminder[];
+  /**
+   * Why there is nothing to train today, when that is the case (COM-61). A finished plan is not
+   * an empty screen: it is a result, and the next step is a re-assessment (document 05 §7).
+   */
+  notice: { code: 'PLAN_FINISHED'; message: string; weeksDone: number; startedOn: string } | null;
   /** The last phase decision, when the plan has reached a boundary (document 08 §3). */
   phase: {
     lastTransition: string | null;
@@ -586,7 +591,16 @@ export function workoutService(
       // The assessment week is a week like any other: it has sessions, ramps and an aerobic test
       // (document 08 §6). Only a finished plan has nothing to serve.
       if (located.kind === 'COMPLETED') {
+        const weeks = template.blocks.reduce((sum, b) => sum + b.meta.weeks, 0);
         return {
+          notice: {
+            code: 'PLAN_FINISHED' as const,
+            weeksDone: weeks,
+            startedOn: assignment.startDate,
+            message:
+              `Plan je odrađen: ${weeks} nedelja od ${assignment.startDate}. ` +
+              'Sledeći korak je ponovna procena — isti protokol kao na početku, pa novi plan iz izmerenog.',
+          },
           date,
           week: weekView(saved),
           schedule: null,
@@ -661,6 +675,7 @@ export function workoutService(
           fatigue: null,
           gates: saved.gateStatus ?? [],
           reminders: remindersFor(saved),
+          notice: null,
           phase: phaseView(saved, weekIndex, repeatedNow(saved)),
         };
       }
@@ -805,6 +820,7 @@ export function workoutService(
           fatigue: fatigueView(stored),
           gates: stored.gateStatus ?? [],
           reminders: remindersFor(stored),
+          notice: null,
           phase: phaseView(stored, weekIndex, repeatedNow(stored)),
         };
       }
@@ -823,6 +839,7 @@ export function workoutService(
         fatigue: fatigueView(stored),
         gates: stored.gateStatus ?? [],
         reminders: remindersFor(stored),
+        notice: null,
         phase: phaseView(stored, weekIndex, repeatedNow(stored)),
       };
     },

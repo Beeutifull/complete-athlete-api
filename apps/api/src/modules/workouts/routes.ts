@@ -164,6 +164,15 @@ export const TodayResponse = z.object({
   gates: z.array(z.object({ id: SnakeId, open: z.boolean(), reason: z.string() })),
   /** Šta treba obaviti van sale, npr. zakazati procenu koju gate čeka (dokument 08 §4.3). */
   reminders: z.array(z.object({ gateId: SnakeId, messageId: SnakeId, text: z.string() })),
+  /** Zašto danas nema treninga, kad je to slučaj: odrađen plan je rezultat, ne prazan ekran. */
+  notice: z
+    .object({
+      code: z.literal('PLAN_FINISHED'),
+      message: z.string(),
+      weeksDone: z.number().int(),
+      startedOn: z.iso.date(),
+    })
+    .nullable(),
   /** Poslednja odluka o prelasku faze, kad je plan stigao do granice (dokument 08 §3). */
   phase: z
     .object({

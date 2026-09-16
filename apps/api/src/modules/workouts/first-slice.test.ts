@@ -194,6 +194,45 @@ describe('assignment', () => {
     expect(noAssessment.json().message).toMatch(/assessment/);
   });
 
+  it('a plan whose last week has passed does not block the next one (COM-61)', async () => {
+    const other = await app.inject({
+      method: 'POST',
+      url: '/athletes',
+      headers: auth,
+      payload: { displayName: 'D', timezone: 'Europe/Belgrade' },
+    });
+    const otherId = other.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assessments`,
+      headers: auth,
+      payload: referenceAssessment,
+    });
+    // plan od dvanaest nedelja koji je počeo pre više od godinu dana je odavno gotov
+    const old = await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assignments`,
+      headers: auth,
+      payload: { templateId: 'hybrid_return_foundation_v1', startDate: '2025-01-06' },
+    });
+    expect(old.statusCode).toBe(201);
+
+    const next = await app.inject({
+      method: 'POST',
+      url: `/athletes/${otherId}/assignments`,
+      headers: auth,
+      payload: { templateId: 'hybrid_return_foundation_v1', startDate: '2026-09-14' },
+    });
+    expect(next.statusCode).toBe(201);
+    // aktivan je novi, stari je zatvoren
+    const active = await app.inject({
+      method: 'GET',
+      url: `/athletes/${otherId}/assignments/active`,
+      headers: auth,
+    });
+    expect(active.json().startDate).toBe('2026-09-14');
+  });
+
   it('refuses a start date that is not the day the plan week opens', async () => {
     const other = await app.inject({
       method: 'POST',
@@ -430,6 +469,20 @@ describe('GET /workouts/today (document 07 §6)', () => {
       headers: auth,
     });
     expect(early.statusCode).toBe(409);
+  });
+
+  it('a finished plan is a result, not an empty screen (COM-61)', async () => {
+    // plan traje 12 nedelja; 84 dana posle početka je prva nedelja posle njega
+    const after = await app.inject({
+      method: 'GET',
+      url: `/athletes/${athleteId}/workouts/today?date=2026-12-14`,
+      headers: auth,
+    });
+    expect(after.statusCode).toBe(200);
+    expect(after.json().week.kind).toBe('COMPLETED');
+    expect(after.json().session).toBeNull();
+    expect(after.json().notice).toMatchObject({ code: 'PLAN_FINISHED', weeksDone: 12 });
+    expect(after.json().notice.message).toContain('ponovna procena');
   });
 
   it('another user cannot read this athlete’s workouts', async () => {

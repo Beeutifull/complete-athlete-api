@@ -171,3 +171,23 @@ ih detalj sesije odatle i čita.
 | `tonnageKg` je `null`, ne nula, kad nijedna serija nije nosila težinu | Nula bi značila „dizao je nula kilograma", a ne „ovo nije bio trening sa tegovima". |
 | `loggedSets` broji **upisane** serije | Ne one koje je plan napravio: dnevnik pokazuje šta je odrađeno, ne šta je bilo planirano. |
 | Tuđi trening je 403 | Ista konvencija kao svuda u API-ju; skrivanje iza 404 bi tražilo da se promeni svaka ruta, ne samo ova. |
+
+## Kraj plana (COM-61)
+
+Posle poslednje nedelje šablona `locateWeek` vraća `COMPLETED`, i odgovor je bio prazan: bez sesije,
+bez poruke, bez ijednog sledećeg koraka. Odrađen plan je **rezultat**, pa `GET /workouts/today` sada
+nosi `notice`:
+
+```json
+{ "code": "PLAN_FINISHED", "weeksDone": 12, "startedOn": "2026-09-14",
+  "message": "Plan je odrađen: 12 nedelja od 2026-09-14. Sledeći korak je ponovna procena …" }
+```
+
+Uz to, plan kome je poslednja nedelja prošla **ne blokira sledeći**: `POST /assignments` ga zatvori
+(`status = COMPLETED`) i dodeli novi, umesto da vrati 409 kao za plan koji još traje. Zatvaranje se
+ne dešava samo od sebe pri čitanju — dok god nema novog plana, stari ostaje aktivan, jer bi inače
+`GET /workouts/today` odmah počeo da vraća 404 umesto poruke da je plan gotov.
+
+Ponovna procena na koju poruka upućuje je nedelja procene iz COM-59: isti protokol, iste rampe,
+novi e1RM. Šta se dešava sa oznakama bola i nivoima skillova pri prelasku na novi plan ostaje
+otvoreno (COM-58: stanje živi u dodeli, pa ga nova dodela ne nasleđuje).
