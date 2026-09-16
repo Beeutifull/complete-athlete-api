@@ -3,7 +3,9 @@ import {
   DELOAD_EXIT_SCORE,
   deloadDecision,
   deloadExit,
+  deloadLevel3Exit,
   deloadLoad,
+  deloadResting,
   deloadReturnLoad,
   deloadSets,
   deloadZone2Band,
@@ -133,5 +135,45 @@ describe('izlazak iz lake nedelje (dokument 13 §4)', () => {
 
   it('prag check-ina je 18', () => {
     expect(DELOAD_EXIT_SCORE).toBe(18);
+  });
+});
+
+describe('nivo 3: dva do tri dana bez tegova (dokument 13 §4)', () => {
+  const active = { level: 3, status: 'ACTIVE', startedOn: '2026-10-12' };
+
+  it('odmor traje dok mu ne prođu dani, i tek onda se gleda oporavak', () => {
+    expect(deloadResting(active, '2026-10-12')).toBe(true);
+    expect(deloadResting(active, '2026-10-14')).toBe(true);
+    expect(deloadResting(active, '2026-10-15')).toBe(false);
+    // nivo 2 nije odmor: on je laka nedelja sa tegovima
+    expect(deloadResting({ ...active, level: 2 }, '2026-10-13')).toBe(false);
+    expect(deloadResting({ ...active, status: 'PROPOSED' }, '2026-10-13')).toBe(false);
+  });
+
+  it('povratak ide kroz laku nedelju, nikad pravo na pun plan', () => {
+    const back = deloadLevel3Exit({ days: 3, checkInScores: [19, 20], newPainFlag: false });
+    expect(back.toLevel2).toBe(true);
+    expect(back.reason).toContain('laku nedelju');
+  });
+
+  it('dva check-ina iznad 18 su uslov, ne jedan', () => {
+    expect(deloadLevel3Exit({ days: 3, checkInScores: [20], newPainFlag: false }).toLevel2).toBe(
+      false,
+    );
+    expect(
+      deloadLevel3Exit({ days: 3, checkInScores: [17, 20], newPainFlag: false }).toLevel2,
+    ).toBe(false);
+  });
+
+  it('nov bol tokom odmora zadržava atletu bez tegova', () => {
+    const blocked = deloadLevel3Exit({ days: 4, checkInScores: [20, 21], newPainFlag: true });
+    expect(blocked.toLevel2).toBe(false);
+    expect(blocked.reason).toContain('stručnjaku');
+  });
+
+  it('pre isteka dana se ne izlazi ma kako dobri bili check-ini', () => {
+    expect(
+      deloadLevel3Exit({ days: 1, checkInScores: [21, 22], newPainFlag: false }).toLevel2,
+    ).toBe(false);
   });
 });

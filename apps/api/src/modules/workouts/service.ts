@@ -17,12 +17,15 @@ import {
   applyPainReport,
   assessFatigue,
   checkPhaseTransition,
+  clearPain,
   type Decision,
   type DeloadState,
   decide,
   decideStage,
   deloadActive,
   deloadExit,
+  deloadLevel3Exit,
+  deloadResting,
   deloadReturnLoad,
   e1rm,
   evaluateGates,
@@ -77,7 +80,14 @@ import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssignmentRepo, AssignmentRow } from '../assignments/repo.js';
 import type { AthleteRow } from '../athletes/repo.js';
 import type { AthleteService } from '../athletes/service.js';
-import type { HistorySetRow, SetPatch, SetRow, WorkoutRepo, WorkoutRow } from './repo.js';
+import type {
+  FatigueRows,
+  HistorySetRow,
+  SetPatch,
+  SetRow,
+  WorkoutRepo,
+  WorkoutRow,
+} from './repo.js';
 
 export interface TodayResult {
   date: string;
@@ -243,6 +253,8 @@ export function workoutService(
   ): Promise<{
     assessment: FatigueAssessment;
     metrics: MetricInput;
+    /** Flagged joints that have since been loaded without pain (document 09 §3.2). */
+    quiet: string[];
     checkInScores: number[];
   }> {
     const { weekIndex, phaseStartFlags, currentFlags, clinical, clearances, zone2Window } = context;
@@ -329,6 +341,9 @@ export function workoutService(
       ...(state.deload?.status === 'ACTIVE' && state.deload.level === 2 && state.deload.startedOn
         ? { daysOnLevel2: daysBetween(state.deload.startedOn, today) }
         : {}),
+      // Sessions the app itself took away do not count as skipped (document 13 §2, §4): while the
+      // level-3 rest runs, missing strength is the plan, not a compliance signal.
+      ...(deloadResting(state.deload, today) ? { excusedCompliance: true } : {}),
     });
     // Everything the gates of document 08 §4 read, from the rows already in hand.
     const holds = rows.sets
@@ -385,11 +400,44 @@ export function workoutService(
     return {
       assessment,
       metrics,
+      // Sessions that loaded a flagged joint since the last report, for document 09 §3.2.
+      quiet: quietJoints(state, rows, await content.exercises()),
       checkInScores: checkIns
         .slice()
         .sort((a, b) => (a.date < b.date ? -1 : 1))
         .map((c) => c.score),
     };
+  }
+
+  /**
+   * Joints whose flag is PENDING and which have since been loaded, in a finished session, without
+   * a new report (document 09 §3.2: "a session that loads the joint and passes without pain resets
+   * the counter"). Until now only an answer to the follow-up question could clear a flag, so an
+   * unanswered one stood forever — and while it stands, no gate opens (document 08 §4).
+   *
+   * ACTIVE flags are left alone on purpose: those have their own review after seven days
+   * (document 09 §4.4), and an active flag is the one the athlete is still working around.
+   */
+  function quietJoints(
+    state: AssignmentState,
+    rows: FatigueRows,
+    exercises: ReadonlyMap<string, Exercise>,
+  ): string[] {
+    const quiet: string[] = [];
+    for (const flag of Object.values(state.pain ?? {})) {
+      if (flag.status !== 'PENDING') continue;
+      const painfulDays = new Set(
+        rows.pain.filter((p) => p.joint === flag.joint).map((p) => p.date),
+      );
+      const loaded = rows.sets.some((row) => {
+        if (row.date <= flag.lastReportAt || painfulDays.has(row.date)) return false;
+        if (row.actualReps === null && !row.completed) return false;
+        const exercise = exercises.get(row.exerciseId);
+        return exercise !== undefined && loadsJoint(exercise, flag.joint);
+      });
+      if (loaded) quiet.push(flag.joint);
+    }
+    return quiet;
   }
 
   /**
@@ -501,7 +549,20 @@ export function workoutService(
         dropPriority: template.scheduling.dropPriority,
       });
 
-      const sessionId = todays?.sessionId ?? schedule.next;
+      // Level 3 is not a lighter week: it is two to three days with no weights at all
+      // (document 13 §4). While it runs, the plan serves the mobility session instead of strength,
+      // and a strength session already planned for today is dropped rather than quietly served.
+      const resting = deloadResting(saved.deload, date);
+      const restSession = block.sessions.find((x) => x.meta.primaryType === 'MOBILITY')?.meta.id;
+      let planned = todays;
+      if (resting && restSession && planned && planned.sessionId !== restSession) {
+        if (planned.status === 'PLANNED') await repo.abandonPlanned(planned.id);
+        planned = planned.status === 'PLANNED' ? undefined : planned;
+      }
+      const sessionId =
+        resting && restSession && planned === undefined
+          ? restSession
+          : (planned?.sessionId ?? schedule.next);
       if (!sessionId) {
         return {
           date,
@@ -568,6 +629,12 @@ export function workoutService(
             values: gateValues(g),
           })),
         };
+        // Document 09 §3.2: a joint that has been loaded again, without pain, stops being flagged.
+        for (const joint of read.quiet) {
+          const flag = stored.pain?.[joint];
+          if (flag)
+            stored = { ...stored, pain: { ...stored.pain, [joint]: clearPain(flag, date) } };
+        }
         // Document 08 §4.2: the SHORT block ends with week 10 and the next week decides what
         // follows. Re-decided once a week rather than once ever, because the gate that lets
         // intervals in at all may open late.
@@ -611,7 +678,7 @@ export function workoutService(
       }
       // The check-in belongs to the session that is already running: intervals give way to Zone 2
       // below 18 (document 08 §4.2), and before the athlete starts there is nothing to read.
-      const live = liveSafety(athlete, stored, exercises, todays?.checkIn ?? undefined);
+      const live = liveSafety(athlete, stored, exercises, planned?.checkIn ?? undefined);
       const zone2Minutes = stateZone2Minutes(stored, weekIndex);
       const state = {
         loads: stateLoads(stored),
@@ -639,14 +706,14 @@ export function workoutService(
           live,
         },
       });
-      if (todays) {
+      if (planned) {
         return {
           date,
           week: weekView(stored),
           schedule,
-          workout: todays,
+          workout: planned,
           session,
-          plannedSets: await repo.countSets(todays.id),
+          plannedSets: await repo.countSets(planned.id),
           aerobic: aerobicView(stored, weekIndex),
           painQuestions: painQuestions(stored.pain, date),
           fatigue: fatigueView(stored),
@@ -1602,10 +1669,36 @@ async function closeDeloadIfDone(
   if (deload?.status !== 'ACTIVE' || !deload.startedOn) return state;
   const days = daysBetween(deload.startedOn, today);
   const since = checkInScores.slice(-Math.max(days, 0) || undefined);
+
+  // Level 3 leaves through level 2, never straight back to the plan (document 13 §4): the athlete
+  // who needed three days without weights does not return to full training on day four.
+  if (deload.level === 3) {
+    const back = deloadLevel3Exit({
+      days,
+      checkInScores: since,
+      newPainFlag: Object.values(state.pain ?? {}).some(
+        (flag) => flag.status !== 'CLEARED' && flag.setAt >= (deload.startedOn as string),
+      ),
+    });
+    if (!back.toLevel2) {
+      return back.reason === deload.reason
+        ? state
+        : { ...state, deload: { ...deload, reason: back.reason } };
+    }
+    return {
+      ...state,
+      deload: { ...deload, level: 2, startedOn: today, reason: back.reason },
+    };
+  }
+
   const exit = deloadExit({ checkInScores: since, days });
 
   if (exit.escalate) {
-    return { ...state, deload: { ...deload, level: 3, reason: exit.reason } };
+    // The rest starts today, not when the light week did: `deloadResting` counts from `startedOn`.
+    return {
+      ...state,
+      deload: { ...deload, level: 3, startedOn: today, reason: exit.reason },
+    };
   }
   if (!exit.done) return state;
 
@@ -1657,7 +1750,34 @@ function withFatigue(
   };
   if (assessment.level < 2) return next;
   const open = state.deload;
-  if (open && open.status !== 'DONE') return next;
+  if (open && open.status !== 'DONE') {
+    // A standing answer stays the athlete's, but not at a level the signals have outgrown
+    // (document 13 §3, §4). A proposal is raised where it stands; a light week that is already
+    // running turns into the rest, starting today — that is the "koleno se javilo dva puta" case.
+    if (assessment.level === 3 && open.level === 2) {
+      return {
+        ...next,
+        deload:
+          open.status === 'PROPOSED'
+            ? {
+                ...open,
+                level: 3,
+                proposedOn: today,
+                signals: assessment.signals,
+                reason: assessment.message,
+              }
+            : {
+                ...open,
+                level: 3,
+                status: 'ACTIVE',
+                startedOn: today,
+                signals: assessment.signals,
+                reason: assessment.message,
+              },
+      };
+    }
+    return next;
+  }
   return {
     ...next,
     deload: {

@@ -38,6 +38,8 @@ export interface WorkoutRepo {
   finish(id: string, at: Date, note?: string | undefined): Promise<WorkoutRow>;
   /** Marks past workouts that were never started as ABANDONED (document 07 §2: missed, not deleted). */
   abandonStale(assignmentId: string, before: string): Promise<number>;
+  /** Drops one session that was planned but is no longer the plan for its day (document 13 §4). */
+  abandonPlanned(workoutId: string): Promise<void>;
   insertCardio(row: {
     athleteId: string;
     workoutId: string;
@@ -195,6 +197,12 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
       if (!row) throw new Error('update workouts returned nothing');
       return row;
     },
+    async abandonPlanned(workoutId) {
+      await db
+        .update(workouts)
+        .set({ status: 'ABANDONED', updatedAt: new Date() })
+        .where(and(eq(workouts.id, workoutId), eq(workouts.status, 'PLANNED')));
+    },
     async abandonStale(assignmentId, before) {
       const rows = await db
         .update(workouts)
@@ -285,7 +293,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           )
           .orderBy(workouts.plannedOn),
         db
-          .select({ date: workouts.plannedOn, class: painReports.class })
+          .select({ date: workouts.plannedOn, class: painReports.class, joint: painReports.joint })
           .from(painReports)
           .innerJoin(workouts, eq(painReports.workoutId, workouts.id))
           .where(and(eq(painReports.athleteId, athleteId), gte(workouts.plannedOn, from))),
@@ -459,7 +467,7 @@ export interface FatigueRows {
     completed: boolean;
   }[];
   sessions: { date: string; status: string; sessionId: string; checkIn: CheckIn | null }[];
-  pain: { date: string; class: string }[];
+  pain: { date: string; class: string; joint: string }[];
 }
 
 export interface CardioRow {
