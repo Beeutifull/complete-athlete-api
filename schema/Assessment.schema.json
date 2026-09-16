@@ -191,6 +191,7 @@
       ]
     },
     "strength": {
+      "default": [],
       "type": "array",
       "items": {
         "type": "object",
@@ -426,7 +427,6 @@
     "date",
     "body",
     "movement",
-    "strength",
     "relative",
     "checkIn"
   ]

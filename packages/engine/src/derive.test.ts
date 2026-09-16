@@ -176,3 +176,60 @@ describe('deriveParameterValues: other branches', () => {
     expect(rel({ pushUps: 30 }).push_up).toBe(4);
   });
 });
+
+describe('ponovna procena čita ono što je nedelja procene već izmerila (COM-66)', () => {
+  const withoutRamps: Assessment = { ...referenceAssessment, strength: [], aerobic: undefined };
+  const measured = {
+    e1rm: { back_squat: 116, bench_press: 88 },
+    zone2: { floor: 110, ceiling: 134 },
+  };
+
+  it('e1RM dolazi iz stanja plana kad formular nema rampe', () => {
+    const d = deriveParameterValues({
+      assessment: withoutRamps,
+      restrictions: ['acl_left'],
+      birthDate: '1992-03-15',
+      measured,
+    });
+    expect(d.parameterValues.e1rm).toEqual({ back_squat: 116, bench_press: 88 });
+    expect(d.reasons.some((r) => r.includes('iz rampe u nedelji procene'))).toBe(true);
+  });
+
+  it('rampa upisana u formular pobeđuje izmereno: urađena je namerno, u proceni', () => {
+    const d = deriveParameterValues({
+      assessment: {
+        ...withoutRamps,
+        strength: [{ exerciseId: 'back_squat', kg: 90, reps: 6, rpe: 7.5 }],
+      },
+      restrictions: ['acl_left'],
+      birthDate: '1992-03-15',
+      measured,
+    });
+    // 90 / 0,774 = 116,3 → estimator zaokružuje na ceo broj; bench ostaje iz stanja
+    expect(d.parameterValues.e1rm.back_squat).toBe(116);
+    expect(d.parameterValues.e1rm.bench_press).toBe(88);
+  });
+
+  it('bez aerobnog testa u formularu, ispravljen plafon iz nedelje procene je novi prozor', () => {
+    const d = deriveParameterValues({
+      assessment: withoutRamps,
+      restrictions: ['acl_left'],
+      birthDate: '1992-03-15',
+      measured,
+    });
+    expect(d.parameterValues.zone2?.hrCeiling).toBe(134);
+    expect(d.parameterValues.zone2?.hrFloor).toBe(110);
+    // HRmax i dalje dolazi iz formule, on se ne meri drift testom
+    expect(d.parameterValues.zone2?.hrMax).toBe(184);
+  });
+
+  it('aerobni test u formularu pobeđuje izmereni prozor', () => {
+    const d = deriveParameterValues({
+      assessment: referenceAssessment,
+      restrictions: ['acl_left'],
+      birthDate: '1992-03-15',
+      measured,
+    });
+    expect(d.parameterValues.zone2?.hrCeiling).toBe(129);
+  });
+});

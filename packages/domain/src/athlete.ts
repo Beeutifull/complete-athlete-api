@@ -78,7 +78,8 @@ export const Assessment = z.object({
     observedMaxHr: z.number().int().min(100).max(230).optional(),
   }),
   movement: MovementScreen,
-  strength: z.array(StrengthCalibration),
+  /** Empty on a re-assessment whose ramps ran as sessions (COM-66); the engine then reads them from the plan's state. */
+  strength: z.array(StrengthCalibration).default([]),
   relative: z.object({
     pullUps: z.number().int().nonnegative(),
     pullUpAssistance: z.string().optional(),

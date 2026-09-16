@@ -1,6 +1,7 @@
 import type { Assessment } from '@complete-athlete/domain';
-import { type Derived, deriveParameterValues } from '@complete-athlete/engine';
-import { NotFoundError } from '../../lib/errors.js';
+import { type Derived, deriveParameterValues, readState } from '@complete-athlete/engine';
+import { ConflictError, NotFoundError } from '../../lib/errors.js';
+import type { AssignmentRepo } from '../assignments/repo.js';
 import type { AthleteRepo } from '../athletes/repo.js';
 import type { AthleteService } from '../athletes/service.js';
 import type { AssessmentRepo, AssessmentRow } from './repo.js';
@@ -19,14 +20,25 @@ export function assessmentService(
   repo: AssessmentRepo,
   athletes: AthleteRepo,
   access: AthleteService,
+  assignments?: AssignmentRepo,
 ) {
   return {
     async create(userId: string, athleteId: string, body: Assessment): Promise<SavedAssessment> {
       const athlete = await access.assertAccess(userId, athleteId);
+      // A re-assessment (COM-66) may leave the ramps out: the assessment week ran them as sessions
+      // and the plan's state holds what they measured. A first assessment has nowhere else to look.
+      const active = assignments ? await assignments.active(athleteId) : undefined;
+      const measured = active ? readState(active.state).measured : undefined;
+      if (body.strength.length === 0 && !measured?.e1rm) {
+        throw new ConflictError(
+          'strength ramps are required: no plan has measured them yet (document 05 §3.4)',
+        );
+      }
       const derived = deriveParameterValues({
         assessment: body,
         restrictions: athlete.profile.restrictions,
         birthDate: athlete.birthDate ?? undefined,
+        ...(measured ? { measured } : {}),
       });
       const row = await repo.insert({
         athleteId,
