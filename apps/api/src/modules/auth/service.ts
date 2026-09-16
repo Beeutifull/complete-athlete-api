@@ -1,8 +1,18 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { ConflictError, UnauthorizedError } from '../../lib/errors.js';
+import type { Mailer } from '../../lib/mailer.js';
 import { DUMMY_HASH_PROMISE, hashPassword, verifyPassword } from './password.js';
 import type { AuthProvider, AuthRepo, UserRow } from './repo.js';
 import { hashRefreshToken, type TokenService } from './tokens.js';
+
+/** A reset link is good for half an hour: long enough to open the mail, short enough to forget. */
+export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+
+export interface AuthOptions {
+  mailer: Mailer;
+  /** Where the reset link points; the token is appended as `?token=`. A deep link into the app. */
+  resetUrl: string;
+}
 
 export interface TokenPair {
   accessToken: string;
@@ -26,7 +36,7 @@ const normalizeEmail = (email: string) => email.trim().toLowerCase();
  * Registration, login, refresh rotation, logout, identity linking (COM-33).
  * Throws AppError subclasses; the HTTP layer maps them. Never logs credentials.
  */
-export function authService(repo: AuthRepo, tokens: TokenService) {
+export function authService(repo: AuthRepo, tokens: TokenService, options: AuthOptions) {
   async function issuePair(
     user: UserRow,
     familyId: string,
@@ -121,6 +131,89 @@ export function authService(repo: AuthRepo, tokens: TokenService) {
 
     async logoutAll(userId: string): Promise<number> {
       return repo.revokeAllForUser(userId);
+    },
+
+    /**
+     * New password from a signed-in user (COM-62). Every other session is revoked — a changed
+     * password is most often a reaction to something — and this device gets a fresh pair so the
+     * athlete does not have to sign in again on the phone in their hand.
+     */
+    async changePassword(
+      userId: string,
+      input: { currentPassword: string; newPassword: string },
+      userAgent?: string,
+    ): Promise<TokenPair> {
+      const user = await repo.findUserById(userId);
+      if (!user) throw new UnauthorizedError('account no longer exists');
+      if (!user.passwordHash) {
+        throw new ConflictError('this account signs in through a provider and has no password');
+      }
+      if (!(await verifyPassword(user.passwordHash, input.currentPassword))) {
+        throw new UnauthorizedError('current password is wrong');
+      }
+      await repo.setPassword(user.id, await hashPassword(input.newPassword));
+      await repo.revokeAllForUser(user.id);
+      return issuePair(user, randomUUID(), userAgent);
+    },
+
+    /**
+     * Starts a reset (COM-62). The answer is the same whether the email exists or not, so the
+     * endpoint cannot be used to list accounts; the work is the same too, as far as the caller
+     * can time it. Only the sha256 of the token is stored — the plaintext lives in one email.
+     */
+    async forgotPassword(email: string): Promise<void> {
+      const user = await repo.findUserByEmail(normalizeEmail(email));
+      if (!user?.passwordHash) return;
+      const token = randomBytes(32).toString('base64url');
+      await repo.insertPasswordReset({
+        userId: user.id,
+        tokenHash: hashRefreshToken(token),
+        expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      });
+      const link = `${options.resetUrl}?token=${token}`;
+      await options.mailer.send({
+        to: user.email,
+        subject: 'Complete Athlete — nova lozinka',
+        text:
+          `Tražena je nova lozinka za tvoj nalog.\n\n` +
+          `Otvori ovaj link u narednih 30 minuta:\n${link}\n\n` +
+          'Ako to nisi bio ti, ignoriši ovu poruku — lozinka ostaje ista.',
+      });
+    },
+
+    /**
+     * Finishes a reset (COM-62). Spent, expired and unknown tokens all fail the same way — a
+     * message that tells a replaying client which one it hit would be a hint. On success every
+     * session goes: whoever asked for the reset did so because the old sessions were not theirs.
+     */
+    async resetPassword(input: { token: string; newPassword: string }): Promise<void> {
+      const row = await repo.findPasswordResetByHash(hashRefreshToken(input.token));
+      const valid = row && row.usedAt === null && row.expiresAt.getTime() > Date.now();
+      if (!row || !valid) throw new UnauthorizedError('reset link is invalid or has expired');
+      if (!(await repo.markPasswordResetUsed(row.id))) {
+        throw new UnauthorizedError('reset link is invalid or has expired');
+      }
+      await repo.setPassword(row.userId, await hashPassword(input.newPassword));
+      await repo.revokeAllForUser(row.userId);
+    },
+
+    /**
+     * Deletes the account and, through the foreign keys, every athlete, plan, session and
+     * measurement it owned (COM-62). The password is asked for again on purpose: a stolen phone
+     * with an open session must not be enough to erase a year of history.
+     */
+    async deleteAccount(userId: string, password: string): Promise<void> {
+      const user = await repo.findUserById(userId);
+      if (!user) throw new UnauthorizedError('account no longer exists');
+      if (!user.passwordHash) {
+        throw new ConflictError(
+          'this account signs in through a provider; deletion needs a password',
+        );
+      }
+      if (!(await verifyPassword(user.passwordHash, password))) {
+        throw new UnauthorizedError('password is wrong');
+      }
+      await repo.deleteUser(user.id);
     },
 
     async me(userId: string): Promise<Me> {

@@ -111,6 +111,29 @@ export const refreshTokens = pgTable(
   ],
 );
 
+/**
+ * One-time password reset tokens (COM-62). Like refresh tokens, only the sha256 is stored: the
+ * plaintext lives in one email and nowhere else. A row is spent on first use and expires on its
+ * own; both leave it in place so a replay can be told apart from a token that never existed.
+ */
+export const passwordResets = pgTable(
+  'password_resets',
+  {
+    id: uuidv7(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    usedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('password_resets_hash_idx').on(t.tokenHash),
+    index('password_resets_user_idx').on(t.userId),
+  ],
+);
+
 export const athletes = pgTable(
   'athletes',
   {

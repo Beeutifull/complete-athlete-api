@@ -7,6 +7,7 @@ import { buildInfo } from './build-info.js';
 import { DEV_JWT_SECRET } from './config.js';
 import type { Db } from './db/client.js';
 import { contentCache } from './lib/content.js';
+import { consoleMailer, type Mailer } from './lib/mailer.js';
 import { drizzleAssessmentRepo } from './modules/assessments/repo.js';
 import { assessmentRoutes } from './modules/assessments/routes.js';
 import { assessmentService } from './modules/assessments/service.js';
@@ -57,6 +58,10 @@ export interface AppOptions {
   trustProxy?: boolean;
   /** Global rate limit per IP per minute; auth routes override with tighter limits. */
   rateLimitMax?: number;
+  /** Outbound email; tests pass a memory transport, development gets the console (COM-62). */
+  mailer?: Mailer;
+  /** Where the password reset link points; the token is appended (COM-62). */
+  resetUrl?: string;
 }
 
 /**
@@ -64,6 +69,9 @@ export interface AppOptions {
  * rate limit, auth guard, OpenAPI, then every module in the same way. Tests call `app.inject`,
  * index.ts calls `listen`.
  */
+/** The app's deep link for the reset screen; production overrides it through PASSWORD_RESET_URL. */
+export const DEFAULT_RESET_URL = 'completeathlete://reset-password';
+
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger:
@@ -139,7 +147,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       const assignmentRepo = drizzleAssignmentRepo(db);
       await authRoutes(
         instance,
-        authService(drizzleAuthRepo(db), tokens),
+        authService(drizzleAuthRepo(db), tokens, {
+          mailer: options.mailer ?? consoleMailer((line) => instance.log.info(line)),
+          resetUrl: options.resetUrl ?? DEFAULT_RESET_URL,
+        }),
         // The credential limit follows the app's limit when one is set: a test file that registers
         // a dozen athletes is not a brute-force attempt, and a 429 there reads as a 401 later.
         options.rateLimitMax === undefined ? undefined : options.rateLimitMax,
