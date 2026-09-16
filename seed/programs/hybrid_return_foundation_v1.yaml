@@ -477,6 +477,144 @@ blocks:
     entryCriteria:
       - { metric: completion, op: ">=", value: 0.80 }
       - { metric: painFlagsActive, op: "==", value: 0 }
+    weeks:
+      - { index: 1, phase: ASSESSMENT, zone2Minutes: { Z: 40, C: 30, B: 20 } }
+    sessions:
+      # ---------------------------------------------------------- A (Pon): telo, pokret, rampe squat i hinge
+      - meta: { id: A, name: "Procena A: telo, pokret, rampe squat i hinge", primaryType: STRENGTH, secondaryTypes: [RECOVERY], targetMinutes: 60 }
+        sections:
+          - type: WARMUP
+            ref: warmup_standard
+          - type: MAIN_STRENGTH
+            slots:
+              - exerciseId: back_squat
+                prescription: { sets: 4, reps: 6, maxRpe: 8, restSec: 180, why: "rampa po dokumentu 05 §3.4: serije od 6, +10–15% dok je RPE ≤ 6 i +5% na 6,5–7, stop na RPE 7,5–8 ili posle 5 serija. Prikazana težina je tvoja poslednja radna; kreni ispod nje. Nikad preko RPE 8." }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: front_squat, grade: full }
+                  - { exerciseId: safety_bar_squat, grade: full }
+                  - { exerciseId: leg_press, grade: partial }
+                  - { exerciseId: goblet_squat, grade: partial }
+                overrides:
+                  - { when: { flag: ankle_l }, set: { variant: heels_elevated } }
+                  - { when: { flag: ankle_r }, set: { variant: heels_elevated } }
+                  - { when: { flag: ankle_asym }, set: { variant: heels_elevated } }
+              - exerciseId: romanian_deadlift
+                prescription: { sets: 4, reps: 6, maxRpe: 8, restSec: 180, why: "ista rampa za hinge obrazac; iz poslednje serije na RPE ≥ 7 izlazi novi e1RM za Blok 2" }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: db_rdl, grade: full }
+                  - { exerciseId: single_leg_rdl, grade: partial }
+                  - { exerciseId: back_extension_45, grade: partial }
+          - type: COOLDOWN
+            ref: cooldown_standard
+
+      # ---------------------------------------------------------- Z (Uto): Zone 2 + mobilnost
+      - meta: { id: Z, name: "Zone 2 + mobilnost", primaryType: ZONE_2, secondaryTypes: [MOBILITY], targetMinutes: 55 }
+        sections:
+          - type: ZONE_2
+            slots:
+              - exerciseId: bike
+                prescription: { sets: 1, minutes: { fromWeek: zone2Minutes.Z }, hr: { param: zone2 }, rpe: [3, 4], why: "lagano, bez testiranja; nedelja procene nosi ~90 aerobnih minuta i nijednu radnu seriju snage" }
+                progression: { type: aerobic_zone2, sharedPool: weekly, weeklyCapPct: 15, maxMinutesPerSession: 60 }
+                alternatives:
+                  - { exerciseId: incline_walk, grade: full }
+                  - { exerciseId: elliptical, grade: full }
+                  - { exerciseId: rower, grade: partial }
+          - type: MOBILITY
+            ref: mobility_z_a
+            refEvenWeeks: mobility_z_b
+
+      # ---------------------------------------------------------- B (Čet): rampe bench i pull, relativna snaga, aerobni test
+      - meta: { id: B, name: "Procena B: rampe bench i pull, relativna snaga, aerobni test", primaryType: STRENGTH, secondaryTypes: [CALISTHENICS, ZONE_2], targetMinutes: 75 }
+        sections:
+          - type: WARMUP
+            ref: warmup_standard
+          - type: SKILL
+            slots:
+              - exerciseId: pull_up
+                prescription: { sets: 1, reps: [1, 15], maxRpe: 9, restSec: 180, why: "test maksimuma: strogi zgibovi, pun vis dole, brada preko šipke, bez zamaha (cap 15). Ide svež, pre svega ostalog." }
+                progression: { type: skill_level, skillId: pull_up, maxRpe: 9 }
+                alternatives:
+                  - { exerciseId: assisted_pull_up_machine, grade: full }
+                  - { exerciseId: band_assisted_pull_up, grade: full }
+                  - { exerciseId: lat_pulldown, grade: partial }
+              - exerciseId: dead_hang
+                prescription: { sets: 1, seconds: 60, maxRpe: 9, restSec: 120, why: "test visa do 60 s (cap); pun vis, ramena aktivna, bez ljuljanja" }
+                progression: { type: skill_level, skillId: hang, maxRpe: 9 }
+                alternatives:
+                  - { exerciseId: neutral_grip_hang, grade: full }
+                  - { exerciseId: active_hang, grade: full }
+              - exerciseId: tuck_l_sit
+                prescription: { sets: 1, seconds: 30, maxRpe: 9, restSec: 120, why: "test L-sita do 30 s (cap); preko 20 s tuck ponovi sa jednom ispruženom nogom" }
+                progression: { type: skill_level, skillId: l_sit, maxRpe: 9 }
+                alternatives:
+                  - { exerciseId: hanging_knee_raise_hold, grade: partial }
+                  - { exerciseId: hollow_body_hold, grade: partial }
+          - type: MAIN_STRENGTH
+            slots:
+              - exerciseId: bench_press
+                prescription: { sets: 4, reps: 6, maxRpe: 8, restSec: 180, why: "rampa po dokumentu 05 §3.4; stop na RPE 7,5–8, nikad preko 8 ponavljanja" }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: db_bench_press, grade: full }
+                  - { exerciseId: machine_chest_press, grade: partial }
+                  - { exerciseId: floor_press, grade: partial }
+              - exerciseId: lat_pulldown
+                prescription: { sets: 4, reps: 6, maxRpe: 8, restSec: 150, why: "rampa za vertikalni pull; pin po pin dok RPE ne dođe na 7,5–8" }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: assisted_pull_up_machine, grade: full }
+                  - { exerciseId: single_arm_cable_pulldown, grade: full }
+                  - { exerciseId: straight_arm_pulldown, grade: partial }
+          - type: CALISTHENICS
+            slots:
+              - exerciseId: push_up
+                prescription: { sets: 1, reps: [1, 40], maxRpe: 9, restSec: 120, why: "test maksimuma: ruke širine ramena, grudi 5 cm od poda, telo pravo (cap 40)" }
+                progression: { type: none }
+          - type: ZONE_2
+            slots:
+              - exerciseId: bike
+                prescription: { sets: 1, minutes: { fromWeek: zone2Minutes.B }, hr: { param: zone2 }, rpe: [3, 4], why: "aerobni test: 5 min zagrevanje, pa 20 min na ceiling − 5 bpm (±3), kadenca 80–90. Beleži prosečnu snagu i puls prve i druge polovine — iz njih izlaze EF i drift." }
+                progression: { type: aerobic_zone2, sharedPool: weekly, weeklyCapPct: 15, maxMinutesPerSession: 60 }
+                alternatives:
+                  - { exerciseId: incline_walk, grade: partial }
+                  - { exerciseId: rower, grade: partial }
+
+      # ---------------------------------------------------------- R (Pet): mobilnost
+      - meta: { id: R, name: "Recovery: mobilnost", primaryType: MOBILITY, secondaryTypes: [RECOVERY], targetMinutes: 25 }
+        sections:
+          - type: MOBILITY
+            ref: mobility_r_a
+            refEvenWeeks: mobility_r_b
+
+      # ---------------------------------------------------------- C (Sub): Zone 2 + skill na RIR 3
+      - meta: { id: C, name: "Zone 2 + lagan skill rad", primaryType: ZONE_2, secondaryTypes: [CALISTHENICS], targetMinutes: 55 }
+        sections:
+          - type: WARMUP
+            ref: warmup_standard
+          - type: CALISTHENICS
+            slots:
+              - exerciseId: dead_hang
+                prescription: { sets: 2, seconds: 20, maxRpe: 6, restSec: 90, why: "rad na RIR 3, bez ocene napretka: nivoi su izmereni u četvrtak, ovo je samo kvalitet pokreta" }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: neutral_grip_hang, grade: full }
+              - exerciseId: tuck_l_sit
+                prescription: { sets: 2, seconds: 10, maxRpe: 6, restSec: 90, why: "isto: lagano, daleko od otkaza" }
+                progression: { type: none }
+                alternatives:
+                  - { exerciseId: hollow_body_hold, grade: partial }
+          - type: ZONE_2
+            slots:
+              - exerciseId: bike
+                prescription: { sets: 1, minutes: { fromWeek: zone2Minutes.C }, hr: { param: zone2 }, rpe: [3, 4], why: "poslednji aerobni blok nedelje procene; bez teških serija pre ulaska u Blok 2" }
+                progression: { type: aerobic_zone2, sharedPool: weekly, weeklyCapPct: 15, maxMinutesPerSession: 60 }
+                alternatives:
+                  - { exerciseId: incline_walk, grade: full }
+                  - { exerciseId: elliptical, grade: full }
+          - type: COOLDOWN
+            ref: cooldown_standard
 
   # ================================================================ Blok 2 (dokument 08 §7): nedelje 8–12 makrociklusa
   - meta:

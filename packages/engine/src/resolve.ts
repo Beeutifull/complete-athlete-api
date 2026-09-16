@@ -75,6 +75,18 @@ export interface AthleteState {
   zone2Minutes?: Readonly<Record<string, number>> | undefined;
   /** Which interval protocol the plan is on (document 08 §4.2); the plan's own stage is the default. */
   intervalStage?: IntervalStage | undefined;
+  /**
+   * What a re-assessment mid-plan measured (document 05 §7, document 08 §6): a new e1RM per
+   * exercise and, when the aerobic test ran, a corrected Zone 2 band. Both win over the numbers
+   * the first assessment froze into the assignment — that is the whole point of measuring again.
+   */
+  measured?:
+    | {
+        on: string;
+        e1rm?: Readonly<Record<string, number>> | undefined;
+        zone2?: { floor: number; ceiling: number } | undefined;
+      }
+    | undefined;
   openGates?: readonly string[] | undefined;
   missingEquipment?: readonly string[] | undefined;
 }
@@ -632,12 +644,17 @@ function resolveMergedSlot(
   // The interval block replaced this slot's Zone 2 prescription (document 08 §4.2). Its own band
   // is the work band; the easy minutes around it stay Zone 2 and are described in `intervals`.
   const intervals = rule.type === 'vo2_interval' ? ctx.intervals : undefined;
+  // The band a re-assessment corrected wins over the one the assignment froze (document 05 §4.3).
+  const band = ctx.input.athlete.state?.measured?.zone2 ?? {
+    floor: pv.zone2?.hrFloor,
+    ceiling: pv.zone2?.hrCeiling,
+  };
   const hr = intervals
     ? intervals.workHr
-    : p.hr && pv.zone2
+    : p.hr && band.floor !== undefined && band.ceiling !== undefined
       ? ctx.deload
-        ? deloadZone2Band(pv.zone2.hrFloor)
-        : ([pv.zone2.hrFloor, pv.zone2.hrCeiling] as [number, number])
+        ? deloadZone2Band(band.floor)
+        : ([band.floor, band.ceiling] as [number, number])
       : undefined;
   const aclNote = aclNoteFor(exercise, ctx);
   const perHand =
@@ -862,7 +879,11 @@ function loadFor(
   const rule = slot.progression;
   if (rule.type !== 'rpe_based' && rule.type !== 'double_progression')
     return { loadKg: undefined, source: undefined };
-  const e1rm = ctx.input.athlete.parameterValues.e1rm[exercise.id];
+  // A re-assessment measured this lift again; that number is newer than the one the assignment
+  // froze at the start (document 05 §7).
+  const measured = ctx.input.athlete.state?.measured;
+  const remeasured = measured?.e1rm?.[exercise.id];
+  const e1rm = remeasured ?? ctx.input.athlete.parameterValues.e1rm[exercise.id];
   if (e1rm === undefined) return { loadKg: undefined, source: undefined };
   const targets = loadTargets(slot.prescription, rule);
   if (!targets) return { loadKg: undefined, source: undefined };
@@ -874,6 +895,7 @@ function loadFor(
     week: ctx.input.weekIndex,
     step: { mode: exercise.stepMode, kg: exercise.stepKg },
     loadFactor: ctx.week?.loadFactor,
+    ...(remeasured !== undefined ? { afterReassessment: true } : {}),
     rounding: ctx.input.athlete.rounding,
   });
   if (load.kg === null || load.factor === null) return { loadKg: undefined, source: undefined };

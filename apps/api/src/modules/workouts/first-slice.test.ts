@@ -413,14 +413,17 @@ describe('GET /workouts/today (document 07 §6)', () => {
     expect(squat?.variant).toBeUndefined();
   });
 
-  it('week 7 is the assessment week; a date before the start is rejected', async () => {
+  it('week 7 is the assessment week, and it has sessions; a date before the start is rejected', async () => {
     const w7 = await app.inject({
       method: 'GET',
       url: `/athletes/${athleteId}/workouts/today?date=2026-10-26`,
       headers: auth,
     });
     expect(w7.json().week).toMatchObject({ index: 7, blockId: 'assessment_1', kind: 'ASSESSMENT' });
-    expect(w7.json().session).toBeNull();
+    // dokument 08 §6: nedelja procene je puna nedelja, ne prazan ekran
+    expect(w7.json().session).not.toBeNull();
+    expect(w7.json().session.phase).toBe('ASSESSMENT');
+    expect(w7.json().workout.sessionId).toBe('A');
     const early = await app.inject({
       method: 'GET',
       url: `/athletes/${athleteId}/workouts/today?date=2026-09-13`,

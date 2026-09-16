@@ -14,8 +14,10 @@ import {
   aerobicWeek,
   answerFollowUp,
   answerReview,
+  applyDrift,
   applyPainReport,
   assessFatigue,
+  bestE1rmFromSets,
   checkPhaseTransition,
   clearPain,
   type Decision,
@@ -441,6 +443,86 @@ export function workoutService(
   }
 
   /**
+   * What the assessment session measured (document 05 §3.4, §4.3). The ramps give a new e1RM per
+   * lift, the aerobic test a corrected Zone 2 ceiling; both go into state, where they win over the
+   * assignment's frozen parameters. The pending load of every re-measured lift is cleared on
+   * purpose: it holds the last ramp weight, and the plan's next block derives from the e1RM instead.
+   */
+  async function recordAssessment(
+    state: AssignmentState,
+    workout: WorkoutRow,
+    sets: SetRow[],
+    parameterValues: ParameterValues,
+  ): Promise<AssignmentState> {
+    const byExercise = new Map<string, { kg: number; reps: number; rpe: number }[]>();
+    const topRamp = new Map<string, number>();
+    for (const row of sets) {
+      if (row.actualKg === null || row.actualKg <= 0 || row.actualReps === null) continue;
+      if (!STRENGTH_SECTIONS.has(row.sectionType)) continue;
+      topRamp.set(row.exerciseId, Math.max(topRamp.get(row.exerciseId) ?? 0, row.actualKg));
+      if (row.rpe === null) continue;
+      const list = byExercise.get(row.exerciseId) ?? [];
+      list.push({ kg: row.actualKg, reps: row.actualReps, rpe: row.rpe });
+      byExercise.set(row.exerciseId, list);
+    }
+
+    const measuredE1rm: Record<string, number> = { ...(state.measured?.e1rm ?? {}) };
+    const exercises = { ...state.exercises };
+    for (const [exerciseId, logged] of byExercise) {
+      const best = bestE1rmFromSets(logged);
+      if (best !== null) {
+        // One decimal: it is an estimate, and it ends up in the source line the athlete reads.
+        measuredE1rm[exerciseId] = Number(best.toFixed(1));
+        // Document 05 §4.2: without this the DEFER of an assessment session would leave the last
+        // ramp weight standing as the working weight of the next block.
+        exercises[exerciseId] = { ...exercises[exerciseId], nextKg: undefined };
+        continue;
+      }
+      // The ramp never reached RPE 7: the honest fallback is the top ramp weight minus a tenth.
+      const top = topRamp.get(exerciseId);
+      if (top !== undefined && top > 0) {
+        exercises[exerciseId] = {
+          ...exercises[exerciseId],
+          nextKg: Number((top * 0.9).toFixed(2)),
+        };
+      }
+    }
+
+    // The aerobic test corrects the ceiling for the next block (document 05 §4.3).
+    const cardio = await repo.cardioForWorkout(workout.id);
+    const drift = cardio.find((c) => c.driftPct !== null)?.driftPct ?? null;
+    const current = state.measured?.zone2 ?? {
+      floor: parameterValues.zone2?.hrFloor,
+      ceiling: parameterValues.zone2?.hrCeiling,
+    };
+    const zone2 =
+      drift !== null && current.floor !== undefined && current.ceiling !== undefined
+        ? applyDrift(
+            {
+              floor: current.floor,
+              ceiling: current.ceiling,
+              // The correction only moves the ceiling; the rest of the range is along for the ride.
+              hrMax: parameterValues.zone2?.hrMax ?? current.ceiling,
+              hrr: null,
+              testTargetHr: current.ceiling - 5,
+            },
+            drift,
+          )
+        : undefined;
+
+    return {
+      ...state,
+      exercises,
+      measured: {
+        on: workout.plannedOn,
+        ...(Object.keys(measuredE1rm).length > 0 ? { e1rm: measuredE1rm } : {}),
+        ...(zone2 ? { zone2: { floor: zone2.floor, ceiling: zone2.ceiling } } : {}),
+        ...(state.measured?.zone2 && !zone2 ? { zone2: state.measured.zone2 } : {}),
+      },
+    };
+  }
+
+  /**
    * Writes engine state and refuses to overwrite a change that landed since the read (COM-55).
    * A pain report and a `finish` in the same second used to overwrite each other silently, and
    * the write that lost could be the pain flag. Here the loser is told to try again instead.
@@ -500,7 +582,9 @@ export function workoutService(
           state.gateStatus ?? [],
         );
 
-      if (located.kind !== 'TRAINING') {
+      // The assessment week is a week like any other: it has sessions, ramps and an aerobic test
+      // (document 08 §6). Only a finished plan has nothing to serve.
+      if (located.kind === 'COMPLETED') {
         return {
           date,
           week: weekView(saved),
@@ -688,6 +772,7 @@ export function workoutService(
         deloadActive: deloadActive(stored, date),
         ...(zone2Minutes ? { zone2Minutes } : {}),
         ...(stored.intervals ? { intervalStage: stored.intervals.stage } : {}),
+        ...(stored.measured ? { measured: stored.measured } : {}),
         ...(stored.openGates ? { openGates: stored.openGates } : {}),
         ...(stored.missingEquipment ? { missingEquipment: stored.missingEquipment } : {}),
       };
@@ -1101,6 +1186,7 @@ export function workoutService(
                 }
               : {}),
             ...(state.intervals ? { intervalStage: state.intervals.stage } : {}),
+            ...(state.measured ? { measured: state.measured } : {}),
             ...(state.openGates ? { openGates: state.openGates } : {}),
           },
           live: liveSafety(athlete, state, exercises, workout.checkIn ?? undefined),
@@ -1198,6 +1284,12 @@ export function workoutService(
             : {}),
         });
         decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
+      }
+
+      // The re-assessment measures where the athlete is now, and that is newer than the numbers
+      // the assignment froze on day one (document 05 §7, document 08 §6).
+      if (workout.phase === 'ASSESSMENT') {
+        state = await recordAssessment(state, workout, sets, parameterValues);
       }
 
       // An interval session only counts towards SHORT → LONG if it really ran intervals: the
@@ -1849,7 +1941,7 @@ export function planZone2Minutes(
   weekIndex: number,
 ): Record<string, number> {
   const located = locateWeek(template, weekIndex);
-  if (located.kind !== 'TRAINING') return {};
+  if (located.kind === 'COMPLETED') return {};
   const block = template.blocks.find((b) => b.meta.id === located.blockId);
   const week = block?.weeks.find((w) => w.index === located.weekInBlock);
   return { ...(week?.zone2Minutes ?? {}) };

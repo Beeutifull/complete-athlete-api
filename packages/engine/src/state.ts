@@ -118,6 +118,18 @@ export interface AssignmentState {
   /** VO2max intervals: protocol and the sessions behind the SHORT → LONG decision (document 08 §4.2). */
   intervals?: IntervalState | undefined;
   /**
+   * What a re-assessment measured mid-plan (document 05 §7): a new e1RM per lift and a corrected
+   * Zone 2 band. The assignment's `parameterValues` stay frozen by design (COM-47); this is the
+   * newer number, and the resolver prefers it.
+   */
+  measured?:
+    | {
+        on: string;
+        e1rm?: Record<string, number> | undefined;
+        zone2?: { floor: number; ceiling: number } | undefined;
+      }
+    | undefined;
+  /**
    * The day the daily pass (gates, phase, fatigue) last ran. Its own field, not a flag borrowed
    * from another domain: week one has no fatigue reading, and inventing an empty one to make a
    * cache work would hand the client a reading that was never taken.
@@ -177,6 +189,7 @@ export function readState(raw: unknown): AssignmentState {
     ...(s.skills ? { skills: s.skills } : {}),
     ...(s.aerobic ? { aerobic: s.aerobic } : {}),
     ...(s.intervals ? { intervals: s.intervals } : {}),
+    ...(s.measured ? { measured: s.measured } : {}),
     ...(s.checkedOn ? { checkedOn: s.checkedOn } : {}),
     ...(s.checkedProfileAt ? { checkedProfileAt: s.checkedProfileAt } : {}),
     ...(s.deload ? { deload: s.deload } : {}),

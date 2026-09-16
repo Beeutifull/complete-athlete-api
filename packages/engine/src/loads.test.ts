@@ -108,3 +108,29 @@ describe('loadTargets from a slot', () => {
     expect(loadTargets({ seconds: 30 } as never, { type: 'duration_progression' })).toBeNull();
   });
 });
+
+describe('posle ponovne procene nema zaštitne nedelje (dokument 08 §6)', () => {
+  const base = {
+    e1rm: 116,
+    reps: 5,
+    targetRpe: 6.5,
+    status: 'RETURNING_AFTER_BREAK' as const,
+    step: { mode: 'kg' as const },
+  };
+
+  it('prva nedelja bloka ide na pun pct, bez množenja sa 0,90', () => {
+    const first = initialLoad({ ...base, week: 1 });
+    const after = initialLoad({ ...base, week: 1, afterReassessment: true });
+    expect(first.weekFactor).toBe(0.9);
+    expect(after.weekFactor).toBeNull();
+    expect(after.kg as number).toBeGreaterThan(first.kg as number);
+    // ista težina koju bi ta nedelja dobila da je treća: targeti bloka već nose rampu nazad
+    expect(after.kg).toBe(initialLoad({ ...base, week: 3 }).kg);
+  });
+
+  it('izvor i dalje kaže iz čega je izračunato', () => {
+    const after = initialLoad({ ...base, week: 1, afterReassessment: true });
+    expect(after.basis).toBe('e1rm');
+    expect(after.factor).not.toBeNull();
+  });
+});
