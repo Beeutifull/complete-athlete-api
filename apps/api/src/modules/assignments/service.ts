@@ -1,6 +1,8 @@
 import type { ParameterValues } from '@complete-athlete/domain';
+import { WEEKDAYS } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
-import { ConflictError, NotFoundError } from '../../lib/errors.js';
+import { weekdayOf } from '../../lib/dates.js';
+import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssessmentRepo } from '../assessments/repo.js';
 import type { AthleteService } from '../athletes/service.js';
 import type { AssignmentRepo, AssignmentRow } from './repo.js';
@@ -41,6 +43,18 @@ export function assignmentService(
       for (const sessionId of Object.keys(dayMapping)) {
         if (!template.scheduling.order.includes(sessionId))
           throw new NotFoundError('session in template', sessionId);
+      }
+      // The plan week runs from `startDate`, while re-planning inside the week runs from the day
+      // the first session sits on (document 07 §2). If the two disagree, the week is short by the
+      // difference and the sessions at the end of the order are dropped **every** week — silently,
+      // week after week. Cheaper to refuse the start date than to lose Saturday forever.
+      const first = firstDay(dayMapping);
+      if (first && weekdayOf(input.startDate) !== first) {
+        throw new AppError(
+          400,
+          'BAD_REQUEST',
+          `program starts on ${first}: pick a start date that falls on that day, or move the day mapping`,
+        );
       }
       return repo.insert({
         athleteId,
@@ -136,4 +150,14 @@ export function diffParameters(current: ParameterValues, next: ParameterValues):
     }
   }
   return changes;
+}
+
+/** The weekday the plan week opens on: the earliest day any session is mapped to. */
+function firstDay(dayMapping: Readonly<Record<string, string>>): string | undefined {
+  let earliest: number | undefined;
+  for (const day of Object.values(dayMapping)) {
+    const index = WEEKDAYS.indexOf(day as (typeof WEEKDAYS)[number]);
+    if (index >= 0 && (earliest === undefined || index < earliest)) earliest = index;
+  }
+  return earliest === undefined ? undefined : WEEKDAYS[earliest];
 }

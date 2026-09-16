@@ -57,6 +57,8 @@ export interface WorkoutRepo {
   }): Promise<{ id: string }>;
   /** Zone 2 sessions logged in a date range, for the weekly aerobic decision (document 06 §7). */
   cardioBetween(athleteId: string, from: string, to: string): Promise<CardioRow[]>;
+  /** The aerobic block of one session, for rules that judge the session and not the week. */
+  cardioForWorkout(workoutId: string): Promise<{ minutes: number; rpe: number | null }[]>;
   /** Everything the fatigue signals read, over one window (document 13 §2). */
   fatigueRows(athleteId: string, from: string, to: string): Promise<FatigueRows>;
   insertPain(row: {
@@ -201,6 +203,13 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         )
         .returning({ id: workouts.id });
       return rows.length;
+    },
+    async cardioForWorkout(workoutId) {
+      return db
+        .select({ minutes: cardioLogs.minutes, rpe: cardioLogs.rpe })
+        .from(cardioLogs)
+        .where(eq(cardioLogs.workoutId, workoutId))
+        .orderBy(cardioLogs.slotIndex);
     },
     async insertCardio(row) {
       const [inserted] = await db

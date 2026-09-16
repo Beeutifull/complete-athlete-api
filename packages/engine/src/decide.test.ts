@@ -95,10 +95,10 @@ describe('decide order (document 06 §3)', () => {
     expect(d).toMatchObject({ action: 'INCREASE', nextKg: 72.5, targetReps: [8, 8, 8] });
   });
 
-  it.each(['vo2_interval', 'none'] as const)('%s defers until its phase', (type) => {
-    const d = decide({ ...base, rule: { type } });
+  it('a rule the engine does not have yet defers without touching the load', () => {
+    const d = decide({ ...base, rule: { type: 'none' } });
     expect(d).toMatchObject({ action: 'DEFER', nextKg: 70 });
-    expect(d.reason).toContain(type);
+    expect(d.reason).toContain('none');
   });
 
   it('routes duration_progression to Rule C (document 06 §6)', () => {
@@ -230,6 +230,14 @@ describe('decide order (document 06 §3)', () => {
     const d = decide({ ...base, rule: { type: 'aerobic_zone2' } });
     expect(d.action).toBe('HOLD');
     expect(d.reason).toContain('nedelj');
+  });
+
+  it('vo2_interval holds: the protocol changes at the end of the block (document 08 §4.2)', () => {
+    const d = decide({ ...base, rule: { type: 'vo2_interval' } });
+    expect(d.action).toBe('HOLD');
+    // nothing about today's sets may move the load of a bike session
+    expect(d.nextKg).toBeUndefined();
+    expect(d.reason).toContain('blok');
   });
 });
 

@@ -540,3 +540,104 @@ describe('gate efekti menjaju strukturu sesije (dokument 08 §4)', () => {
     expect(ids(9, 'A')).toContain('front_rack_carry');
   });
 });
+
+// ---------------------------------------------------- COM-57: VO2max intervalni blok
+
+/** Kao `resolveWithGates`, ali sa živim bezbednosnim podacima i fazom intervala iz stanja. */
+const resolveIntervals = (
+  week: number,
+  extra: {
+    stage?: 'SHORT' | 'LONG';
+    checkInScore?: number;
+    painJoints?: string[];
+    redFlagJoints?: string[];
+    zone2Minutes?: Record<string, number>;
+  } = {},
+) =>
+  resolveSession({
+    template,
+    blockId: 'block_2',
+    weekIndex: week - 7,
+    sessionId: 'C',
+    date: '2026-11-14',
+    athlete: {
+      parameterValues: reference,
+      exercises,
+      skills: ladders,
+      state: {
+        openGates: ['vo2_intervals'],
+        ...(extra.stage ? { intervalStage: extra.stage } : {}),
+        ...(extra.zone2Minutes ? { zone2Minutes: extra.zone2Minutes } : {}),
+      },
+      live: {
+        ...(extra.checkInScore !== undefined ? { checkInScore: extra.checkInScore } : {}),
+        ...(extra.painJoints ? { painJoints: extra.painJoints } : {}),
+        ...(extra.redFlagJoints ? { redFlagJoints: extra.redFlagJoints } : {}),
+      },
+    },
+  });
+
+const zone2SlotOf = (session: ReturnType<typeof resolveIntervals>) =>
+  session.sections.find((s) => s.type === 'ZONE_2')?.slots[0];
+
+describe('VO2max intervali u subotnjoj sesiji (dokument 08 §4.2)', () => {
+  it('otvoren gate donosi intervalni blok, a ostatak sesije ostaje Zone 2', () => {
+    const slot = zone2SlotOf(resolveIntervals(9));
+    expect(slot?.intervals).toBeDefined();
+    expect(slot?.intervals?.stage).toBe('SHORT');
+    expect(slot?.intervals?.reps).toBe(6);
+    // 0,90 × 184 = 165,6 → 166; gornja granica je sam HRmax
+    expect(slot?.intervals?.workHr).toEqual([166, 184]);
+    expect(slot?.hr).toEqual([166, 184]);
+    expect((slot?.intervals?.minutes ?? 0) + (slot?.intervals?.easyMinutes ?? 0)).toBe(
+      slot?.minutes,
+    );
+  });
+
+  it('faza iz stanja bira protokol, ne seed', () => {
+    const slot = zone2SlotOf(resolveIntervals(11, { stage: 'LONG' }));
+    expect(slot?.intervals?.reps).toBe(4);
+    expect(slot?.intervals?.workMinutes).toBe(4);
+    expect(slot?.intervals?.recoverHr).toBeDefined();
+  });
+
+  it('nizak check-in vraća plan na Zone 2 iste dužine, sa svojim pulsom i RPE', () => {
+    const intervals = zone2SlotOf(resolveIntervals(9));
+    const fallback = zone2SlotOf(resolveIntervals(9, { checkInScore: 14 }));
+    expect(fallback?.intervals).toBeUndefined();
+    // ista dužina, ali puls i RPE su opet Zone 2 iz plana, ne intervalni
+    expect(fallback?.minutes).toBe(intervals?.minutes);
+    expect(fallback?.hr).toEqual([reference.zone2?.hrFloor, reference.zone2?.hrCeiling]);
+    expect(fallback?.rpeTarget?.max).toBeLessThan(5);
+  });
+
+  it('bol u kolenu i crvena zastavica rade isto', () => {
+    expect(zone2SlotOf(resolveIntervals(9, { painJoints: ['knee_l'] }))?.intervals).toBeUndefined();
+    expect(
+      zone2SlotOf(resolveIntervals(9, { redFlagJoints: ['knee_l'] }))?.intervals,
+    ).toBeUndefined();
+    // bol u ramenu ne dira vožnju bicikla
+    expect(
+      zone2SlotOf(resolveIntervals(9, { painJoints: ['shoulder_l'] }))?.intervals,
+    ).toBeDefined();
+  });
+
+  it('laka nedelja skraćuje intervalni blok umesto da pojede aerobnu bazu', () => {
+    // Pravilo D je spustilo nedelju na 60 min: 20% je 12 min, dakle 4 × 1 min umesto 6
+    const light = { zone2Minutes: { A: 15, Z: 20, W: 10, C: 15 } };
+    const short = zone2SlotOf(resolveIntervals(9, light));
+    expect(short?.intervals?.reps).toBe(4);
+    expect(short?.intervals?.minutes).toBe(12);
+    expect(short?.why).toContain('20%');
+    // dugi intervali traže 7 min po seriji: ni dve ne staju, pa ostaje čist Zone 2
+    const long = zone2SlotOf(resolveIntervals(11, { ...light, stage: 'LONG' }));
+    expect(long?.intervals).toBeUndefined();
+    expect(long?.rpeTarget?.max).toBeLessThan(5);
+  });
+
+  it('zatvoren gate ne donosi nikakav intervalni blok', () => {
+    const closed = zone2SlotOf(resolveWithGates(9, 'C', []));
+    expect(closed?.intervals).toBeUndefined();
+    expect(closed?.rpeTarget?.max).toBeLessThan(5);
+  });
+});

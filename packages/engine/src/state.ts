@@ -89,6 +89,21 @@ export interface AerobicState {
   }[];
 }
 
+/**
+ * The VO2max interval block (document 08 §4.2): which protocol the plan is on, and the sessions
+ * the SHORT block actually produced, because the promotion reads them.
+ */
+export interface IntervalState {
+  stage: 'SHORT' | 'LONG';
+  /** The day the last SHORT → LONG decision was made, for the athlete. */
+  decidedOn?: string | undefined;
+  /** The plan week it was made in; the decision runs once a week, not once a request. */
+  decidedWeek?: number | undefined;
+  reason?: string | undefined;
+  /** One entry per finished session that really ran intervals, newest last. */
+  sessions?: { on: string; rpe: number | null }[] | undefined;
+}
+
 export interface AssignmentState {
   version: number;
   exercises: Record<string, ExerciseState>;
@@ -100,6 +115,8 @@ export interface AssignmentState {
   skills?: Record<string, SkillState> | undefined;
   /** Zone 2 dose the weekly rule allowed, and what it saw (document 06 §7). */
   aerobic?: AerobicState | undefined;
+  /** VO2max intervals: protocol and the sessions behind the SHORT → LONG decision (document 08 §4.2). */
+  intervals?: IntervalState | undefined;
   /**
    * The day the daily pass (gates, phase, fatigue) last ran. Its own field, not a flag borrowed
    * from another domain: week one has no fatigue reading, and inventing an empty one to make a
@@ -159,6 +176,7 @@ export function readState(raw: unknown): AssignmentState {
     exercises,
     ...(s.skills ? { skills: s.skills } : {}),
     ...(s.aerobic ? { aerobic: s.aerobic } : {}),
+    ...(s.intervals ? { intervals: s.intervals } : {}),
     ...(s.checkedOn ? { checkedOn: s.checkedOn } : {}),
     ...(s.checkedProfileAt ? { checkedProfileAt: s.checkedProfileAt } : {}),
     ...(s.deload ? { deload: s.deload } : {}),
