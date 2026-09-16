@@ -79,6 +79,12 @@ export interface MetricInput {
    * the gate that exists to require a professional would open without one.
    */
   clearances?: readonly string[] | undefined;
+  /**
+   * Who attested each clearance and when (COM-55). The API has no clinician role, so a gate that
+   * opens on a self-attested clearance says so: the number that opened it is the athlete's own
+   * word, and hiding that would make the gate look stricter than it is.
+   */
+  clearanceTrail?: Readonly<Record<string, { at: string; source: string }>> | undefined;
   assessmentCompleted?: boolean | undefined;
   /** The transition the plan last made, as `"4->5"`. */
   lastPhaseTransition?: string | undefined;
@@ -307,6 +313,7 @@ export function evaluateGates(gates: readonly GateSpec[], input: MetricInput): G
         failed,
         unmeasured,
         weekIndex: input.weekIndex,
+        ...(open ? { attested: attestation(gate, input) } : {}),
       }),
     };
   });
@@ -320,6 +327,8 @@ function describeGate(
     failed: CriterionResult[];
     unmeasured: CriterionResult[];
     weekIndex: number;
+    /** For an open gate: how its clinical clearances were attested (COM-55). */
+    attested?: string | undefined;
   },
 ): string {
   if (state.tooEarly) {
@@ -338,7 +347,8 @@ function describeGate(
     );
   }
   // Both lists, always: showing one at a time turns a single gate into a queue of surprises.
-  return parts.length > 0 ? `${parts.join('; ')}.` : 'Svi uslovi ispunjeni.';
+  if (parts.length > 0) return `${parts.join('; ')}.`;
+  return state.attested ? `Svi uslovi ispunjeni. ${state.attested}` : 'Svi uslovi ispunjeni.';
 }
 
 /**
@@ -568,4 +578,24 @@ function measuredLine(numbers: GateNumbers | undefined): string | undefined {
   const values = numbers?.values ?? [];
   if (values.length === 0) return undefined;
   return `${values.map((v) => `${v.metric}: ${String(v.actual)}`).join(' · ')}.`;
+}
+
+/**
+ * One sentence naming who signed off the clinical part of an open gate (COM-55). Without it the
+ * athlete reads "all conditions met" and cannot tell a physiotherapist's opinion from their own.
+ */
+function attestation(gate: GateSpec, input: MetricInput): string | undefined {
+  const names = gate.criteria
+    .filter((c) => c.metric === 'clinicianClearance' && c.field !== undefined)
+    .map((c) => c.field as string);
+  if (names.length === 0) return undefined;
+  const written = names.map((name) => {
+    const entry = input.clearanceTrail?.[name];
+    if (!entry) return `${name}: bez zapisa o tome ko je upisao`;
+    const day = entry.at.slice(0, 10);
+    return entry.source === 'SELF'
+      ? `${name}: samopotvrda (${day})`
+      : `${name}: potvrdio stručnjak (${day})`;
+  });
+  return `Saglasnost — ${written.join('; ')}.`;
 }

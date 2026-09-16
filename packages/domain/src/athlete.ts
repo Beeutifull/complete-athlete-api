@@ -167,6 +167,25 @@ export const AthleteProfile = z.object({
   /** What a physiotherapist or doctor has cleared: strength, running, jumping, cutting, landingPrep. */
   clinicianClearance: z.array(z.string()).default([]),
   /**
+   * Who wrote each clearance and when. The gates of document 08 §4 exist because they want a
+   * professional's opinion, and the API has no clinician role yet: the same token that reads the
+   * plan can write `jumping`. Rather than pretend otherwise, every clearance carries its own
+   * record, and `SELF` says out loud that the athlete attested it. When a clinician account
+   * arrives, the same field carries their name instead.
+   */
+  clearanceTrail: z
+    .record(
+      z.string(),
+      z.object({
+        at: z.iso.datetime({ offset: true }),
+        source: z.enum(['SELF', 'CLINICIAN']),
+        /** The user who wrote it, so a later account change stays traceable. */
+        byUserId: z.uuid().optional(),
+        note: z.string().max(500).optional(),
+      }),
+    )
+    .default({}),
+  /**
    * Measurements only a clinician or a dedicated test produces, which the gates of document 08 §4
    * read: `lsiQuad`, `lsiHamstring`, `kosAdls`, `grs`, `effusion`, `givingWayLast12mo`,
    * `singleLegSquatControl`, `bilateralLandingPainFree`. A value that is absent stays absent: a

@@ -816,6 +816,17 @@ function resolveLoad(
   exercise: Exercise,
   ctx: Ctx,
 ): { loadKg: number | undefined; source: string | undefined } {
+  const resolved = loadFor(slot, exercise, ctx);
+  // Zero is not a prescription. A bodyweight exercise whose state carries a 0 would otherwise show
+  // "0 kg" with a source line explaining where the nothing came from (COM-55).
+  return resolved.loadKg === 0 ? { loadKg: undefined, source: undefined } : resolved;
+}
+
+function loadFor(
+  slot: ExerciseSlot,
+  exercise: Exercise,
+  ctx: Ctx,
+): { loadKg: number | undefined; source: string | undefined } {
   const cap = ctx.input.athlete.state?.returnCaps?.[exercise.id];
   const stateLoad = ctx.input.athlete.state?.loads?.[exercise.id];
   // A deload lowers what today shows, never what the athlete has worked up to (document 13 §4).

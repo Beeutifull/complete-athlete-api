@@ -541,6 +541,27 @@ describe('gate efekti menjaju strukturu sesije (dokument 08 §4)', () => {
   });
 });
 
+describe('nula kilograma nije recept (COM-55)', () => {
+  it('vežba sopstvenom težinom ne dobija „0 kg" ni izvor te nule', () => {
+    const session = resolve(1, 'A', reference, { loads: { bodyweight_squat: 0 } });
+    const slot = session.sections
+      .flatMap((s) => s.slots)
+      .find((s) => s.exerciseId === 'bodyweight_squat');
+    expect(slot).toBeDefined();
+    expect(slot?.loadKg).toBeUndefined();
+    expect(slot?.source).toBeUndefined();
+  });
+
+  it('prava težina iz stanja i dalje prolazi', () => {
+    const session = resolve(1, 'A', reference, { loads: { back_squat: 70 } });
+    const slot = session.sections
+      .flatMap((s) => s.slots)
+      .find((s) => s.exerciseId === 'back_squat');
+    expect(slot?.loadKg).toBe(70);
+    expect(slot?.source).toBeDefined();
+  });
+});
+
 // ---------------------------------------------------- COM-57: VO2max intervalni blok
 
 /** Kao `resolveWithGates`, ali sa živim bezbednosnim podacima i fazom intervala iz stanja. */

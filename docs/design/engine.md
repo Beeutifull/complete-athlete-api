@@ -561,7 +561,25 @@ API (pravo vreme): izgrađena aerobna baza od dve nedelje plus drift test otvara
 dobija 6 × 1 min na 166+ bpm; check-in upisan na startu iste sesije vraća blok na Zone 2 iste
 dužine, sa pulsom i RPE iz plana.
 
-## 32. Šta ostaje
+## 32. Nalazi iz recenzije, prvi deo (COM-55)
+
+* **Klinička saglasnost je samopotvrda i to sada piše.** Odluka je u ADR 0013: uz svaku saglasnost stoji
+  ko ju je upisao, kada, i da li je `SELF` ili `CLINICIAN`. Otvoren gate koji traži saglasnost tu
+  rečenicu nosi u svom razlogu, pa „svi uslovi ispunjeni" više ne izgleda kao tuđi nalaz.
+* **Nula kilograma nije recept.** Grane sa plafonom povratka i lakom nedeljom stoje pre provere da
+  pravilo uopšte nosi težinu, pa je vežba sopstvenom težinom sa nulom u stanju dobijala „0 kg" i
+  izvor te nule. `resolveLoad` sada nulu vraća kao odsustvo težine.
+* **Poruka nivoa 0 umora broji.** Signali nose delove poena po kategoriji, pa nivo 0 može da drži
+  tri check-in signala odjednom; poruka je i dalje govorila „Jedan signal umora" i nabrajala ih tri.
+* **Jedan nalaz je odbačen.** Recenzija je tražila da prag šuma struka bude `<=` umesto `<`, ali
+  dokument 14 §3.2 kaže „promena od **≥ 1 cm** održana dve uzastopne nedelje", što je tačno ono što
+  kod radi. Ostaje kako jeste.
+* **Zaokruživanje po sali još ne postoji nigde.** Nalaz je bio da servis ne prosleđuje `rounding`
+  u `painLadderStep`; istina je šira — `RoundingOptions` niko ne popunjava, ni u `resolveSession` ni
+  u `decide`, pa se svuda dosledno koriste podrazumevani koraci (šipka 2,5, sprava 5, bučice 2).
+  Pravo rešenje je opis sale u profilu, što je zaseban tiket.
+
+## 33. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

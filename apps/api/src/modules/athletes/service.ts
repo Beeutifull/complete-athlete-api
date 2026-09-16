@@ -1,4 +1,8 @@
-import { AthleteProfile, type AthleteProfilePatch } from '@complete-athlete/domain';
+import {
+  AthleteProfile,
+  type AthleteProfileInput,
+  type AthleteProfilePatch,
+} from '@complete-athlete/domain';
 import { isValidTimeZone } from '../../lib/dates.js';
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
 import type { AthletePatch, AthleteRepo, AthleteRow } from './repo.js';
@@ -55,6 +59,7 @@ export function athleteService(repo: AthleteRepo) {
             restrictions: p.restrictions ?? base.restrictions,
             injuries: p.injuries ?? base.injuries,
             clinicianClearance: p.clinicianClearance ?? base.clinicianClearance,
+            clearanceTrail: clearanceTrail(base, p.clinicianClearance, userId, new Date()),
             // Merged, not replaced: a clinician who writes one number must not erase the others.
             clinicalMeasures: p.clinicalMeasures
               ? { ...base.clinicalMeasures, ...p.clinicalMeasures }
@@ -77,16 +82,48 @@ export function athleteService(repo: AthleteRepo) {
         birthDate: input.birthDate,
         heightCm: input.heightCm,
         timezone: input.timezone,
-        profile: input.profile ?? {
-          goals: [],
-          equipment: [],
-          restrictions: [],
-          injuries: [],
-          clinicianClearance: [],
-          clinicalMeasures: {},
-        },
+        profile: withTrail(input.profile, userId, new Date()),
       });
     },
   };
 }
 export type AthleteService = ReturnType<typeof athleteService>;
+
+/**
+ * Who attested each clearance, and when (COM-55). The API has no clinician role: whoever writes a
+ * clearance today is the athlete themselves, and `SELF` says so instead of letting a gate look
+ * like it was opened by a professional. Entries for clearances that were removed go with them.
+ */
+function clearanceTrail(
+  base: AthleteProfile,
+  next: readonly string[] | undefined,
+  userId: string,
+  at: Date,
+): AthleteProfile['clearanceTrail'] {
+  if (!next) return base.clearanceTrail;
+  const trail: AthleteProfile['clearanceTrail'] = {};
+  for (const name of next) {
+    // An existing clearance keeps the record it was written with; only new ones are stamped now.
+    const existing = base.clearanceTrail[name];
+    trail[name] = existing ?? { at: at.toISOString(), source: 'SELF', byUserId: userId };
+  }
+  return trail;
+}
+
+/** A profile written at creation time gets the same record as one written by a patch. */
+function withTrail(
+  profile: AthleteProfileInput | undefined,
+  userId: string,
+  at: Date,
+): AthleteProfile {
+  const parsed = AthleteProfile.parse(profile ?? {});
+  return {
+    ...parsed,
+    clearanceTrail: clearanceTrail(
+      { ...parsed, clearanceTrail: {} },
+      parsed.clinicianClearance,
+      userId,
+      at,
+    ),
+  };
+}

@@ -236,6 +236,7 @@ export function workoutService(
       currentFlags: readonly string[];
       clinical: Readonly<Record<string, number | string | boolean>>;
       clearances: readonly string[];
+      clearanceTrail: Readonly<Record<string, { at: string; source: string }>>;
       zone2Window: { floor: number; ceiling: number } | undefined;
     },
   ): Promise<{
@@ -377,6 +378,7 @@ export function workoutService(
       holds,
       clinical,
       clearances,
+      clearanceTrail: context.clearanceTrail,
     };
 
     return {
@@ -524,6 +526,7 @@ export function workoutService(
           currentFlags: [...parameterValues.flags.mobility, ...athlete.profile.restrictions],
           clinical: athlete.profile.clinicalMeasures,
           clearances: athlete.profile.clinicianClearance,
+          clearanceTrail: athlete.profile.clearanceTrail,
           zone2Window: parameterValues.zone2
             ? { floor: parameterValues.zone2.hrFloor, ceiling: parameterValues.zone2.hrCeiling }
             : undefined,
