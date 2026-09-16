@@ -577,3 +577,62 @@ describe('podsetnici gate-ova (dokument 08 §4.3)', () => {
     expect(gateReminders([unknown], closed, { plan: 9, kind: 'TRAINING' })).toEqual([]);
   });
 });
+
+describe('ko je potvrdio kliničku saglasnost (COM-55)', () => {
+  const ready: MetricInput = {
+    ...base,
+    weekIndex: 9,
+    clinical: {
+      lsiQuad: 0.94,
+      lsiHamstring: 0.92,
+      bilateralLandingPainFree: true,
+      kosAdls: 88,
+      grs: 70,
+    },
+    clearances: ['jumping'],
+  };
+
+  it('otvoren gate kaže da je saglasnost samopotvrda, ne nalaz stručnjaka', () => {
+    const result = evaluateGates([gateOf('jumping')], {
+      ...ready,
+      clearanceTrail: { jumping: { at: '2026-09-16T10:00:00+02:00', source: 'SELF' } },
+    })[0];
+    expect(result?.open).toBe(true);
+    expect(result?.reason).toContain('samopotvrda');
+    expect(result?.reason).toContain('2026-09-16');
+  });
+
+  it('potvrda stručnjaka se čita drugačije', () => {
+    const result = evaluateGates([gateOf('jumping')], {
+      ...ready,
+      clearanceTrail: { jumping: { at: '2026-09-16T10:00:00+02:00', source: 'CLINICIAN' } },
+    })[0];
+    expect(result?.reason).toContain('stručnjak');
+    expect(result?.reason).not.toContain('samopotvrda');
+  });
+
+  it('saglasnost bez zapisa se ne prećutkuje', () => {
+    const result = evaluateGates([gateOf('jumping')], ready)[0];
+    expect(result?.open).toBe(true);
+    expect(result?.reason).toContain('bez zapisa');
+  });
+
+  it('gate koji ne traži saglasnost ne dobija tu rečenicu', () => {
+    const vo2: MetricInput = {
+      ...base,
+      weekIndex: 9,
+      zone2: zone2Weeks(165, 155),
+      driftTests: [{ date: '2026-11-08', pct: 4.2, minutes: 45 }],
+    };
+    const result = evaluateGates([gateOf('vo2_intervals')], vo2)[0];
+    expect(result?.open).toBe(true);
+    expect(result?.reason).toBe('Svi uslovi ispunjeni.');
+  });
+
+  it('zatvoren gate i dalje govori šta nedostaje, ne ko je potvrdio', () => {
+    const result = evaluateGates([gateOf('jumping')], { ...ready, clearances: [] })[0];
+    expect(result?.open).toBe(false);
+    expect(result?.reason).toContain('clinicianClearance');
+    expect(result?.reason).not.toContain('samopotvrda');
+  });
+});

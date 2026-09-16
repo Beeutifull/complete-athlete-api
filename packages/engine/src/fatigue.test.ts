@@ -380,3 +380,30 @@ describe('nivoi i zaštitne grane (dokument 13 §3, §7)', () => {
     expect(result.level).toBe(0);
   });
 });
+
+describe('poruka broji koliko signala je stvarno stiglo (COM-55)', () => {
+  it('više lakih signala iz iste kategorije ne zove se „jedan signal"', () => {
+    // check-in nosi jedan poen ma koliko signala digao, pa ovo ostaje nivo 0 sa tri signala
+    const days = ['2026-10-11', '2026-10-12', '2026-10-13', '2026-10-14'];
+    const result = assessFatigue({
+      ...empty,
+      lifts: [lift({ date: '2026-10-15' }), lift({ date: '2026-10-16' })],
+      checkIns: days.map((d) => checkIn(d, 14, { sleep: 2, soreness: 2 })),
+    });
+    expect(result.level).toBe(0);
+    expect(result.signals.length).toBeGreaterThan(1);
+    expect(result.message).not.toContain('Jedan signal');
+    expect(result.message).toContain(result.signals.join(', '));
+  });
+
+  it('jedan signal se i dalje zove jednim', () => {
+    const result = assessFatigue({
+      ...empty,
+      lifts: [lift({ date: '2026-10-15' }), lift({ date: '2026-10-16' })],
+      checkIns: [checkIn('2026-10-11', 14), checkIn('2026-10-12', 14), checkIn('2026-10-13', 14)],
+    });
+    expect(result.level).toBe(0);
+    expect(result.signals).toHaveLength(1);
+    expect(result.message).toContain('Jedan signal');
+  });
+});

@@ -155,6 +155,40 @@ describe('gate-ovi se odlučuju iz istorije, ne iz kalendara (dokument 08 §4)',
     expect(res.statusCode).toBe(200);
     const jumping = gate(await gatesOn(TODAY), 'jumping');
     expect(jumping.open).toBe(true);
+    // API još nema rolu kliničara: gate mora da kaže čijom je rečju otvoren (COM-55)
+    expect(jumping.reason).toContain('samopotvrda');
+  });
+
+  it('trag saglasnosti pamti ko je i kada upisao, i ne prepisuje se pri sledećoj izmeni', async () => {
+    const first = (await get(`/athletes/${athleteId}`)).json().profile.clearanceTrail as Record<
+      string,
+      { at: string; source: string; byUserId?: string }
+    >;
+    expect(first.jumping?.source).toBe('SELF');
+    expect(first.jumping?.byUserId).toBeDefined();
+    expect(first.jumping?.at.slice(0, 10)).toBe(TODAY);
+
+    await patch(`/athletes/${athleteId}`, {
+      profile: { clinicianClearance: ['strength', 'jumping', 'landingPrep'] },
+    });
+    const second = (await get(`/athletes/${athleteId}`)).json().profile.clearanceTrail as Record<
+      string,
+      { at: string }
+    >;
+    // stara saglasnost zadržava svoj datum, nova dobija svoj
+    expect(second.jumping?.at).toBe(first.jumping?.at);
+    expect(second.landingPrep).toBeDefined();
+
+    // povučena saglasnost ne ostavlja zapis iza sebe
+    await patch(`/athletes/${athleteId}`, {
+      profile: { clinicianClearance: ['strength', 'jumping'] },
+    });
+    const third = (await get(`/athletes/${athleteId}`)).json().profile.clearanceTrail as Record<
+      string,
+      unknown
+    >;
+    expect(third.landingPrep).toBeUndefined();
+    expect(third.jumping).toBeDefined();
   });
 
   it('prijava bola posle otvaranja zatvara gate isti dan, ne sutra', async () => {

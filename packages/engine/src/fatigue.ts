@@ -326,9 +326,12 @@ function messageFor(level: FatigueLevel, score: number, signals: string[]): stri
   const list = signals.join(', ');
   switch (level) {
     case 0:
-      return signals.length === 0
-        ? 'Nema znakova umora. Nastavljamo po planu.'
-        : `Jedan signal umora (${list}). Za sada samo pratimo.`;
+      // Signals carry fractional weights, so level 0 can hold several of them: four quarter-point
+      // signals still score below one. Saying "one signal" and then listing four reads as a bug.
+      if (signals.length === 0) return 'Nema znakova umora. Nastavljamo po planu.';
+      return signals.length === 1
+        ? `Jedan signal umora (${list}). Za sada samo pratimo.`
+        : `Blagi signali umora (${list}). Za sada samo pratimo.`;
     case 1:
       return `Signali umora: ${list}. Sledeća sesija snage ide sa jednom serijom manje i ciljnim RPE za jedan niži. Sutra gledamo ponovo.`;
     case 2:
