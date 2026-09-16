@@ -2123,7 +2123,7 @@ function aerobicView(state: AssignmentState, week: number): AerobicWeekView | nu
  * believed; otherwise the session counts whole or not at all by its average heart rate, which is
  * the most a single number supports. Without a window nothing can be judged, so nothing counts.
  */
-function zoneMinutes(
+export function zoneMinutes(
   row: { minutes: number; avgHr: number | null; minutesInZone: number | null },
   window: { floor: number; ceiling: number } | undefined,
 ): number {

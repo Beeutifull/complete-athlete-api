@@ -35,6 +35,8 @@ import { healthRoutes } from './modules/health/routes.js';
 import { drizzleProgramRepo } from './modules/programs/repo.js';
 import { programRoutes } from './modules/programs/routes.js';
 import { programService } from './modules/programs/service.js';
+import { progressRoutes } from './modules/progress/routes.js';
+import { progressService } from './modules/progress/service.js';
 import { drizzleWorkoutRepo } from './modules/workouts/repo.js';
 import { workoutRoutes } from './modules/workouts/routes.js';
 import { workoutService } from './modules/workouts/service.js';
@@ -165,7 +167,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         instance,
         workoutService(drizzleWorkoutRepo(db), assignmentRepo, content, athletes),
       );
-      await bodyRoutes(instance, bodyService(drizzleBodyRepo(db), athletes));
+      const bodyRepo = drizzleBodyRepo(db);
+      const workoutRepo = drizzleWorkoutRepo(db);
+      await bodyRoutes(instance, bodyService(bodyRepo, athletes));
+      await progressRoutes(
+        instance,
+        progressService(workoutRepo, bodyRepo, assignmentRepo, content, athletes),
+      );
       await programRoutes(instance, programService(drizzleProgramRepo(db)));
     }
   });
