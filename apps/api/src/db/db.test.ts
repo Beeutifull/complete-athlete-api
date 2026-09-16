@@ -8,6 +8,7 @@ import { readSeedDir } from '@complete-athlete/seed/fs';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { drizzleAssignmentRepo } from '../modules/assignments/repo.js';
 import { drizzleExerciseRepo } from '../modules/exercises/repo.js';
 import { createDb, type DbHandle } from './client.js';
 import { databaseStatus, runMigrations } from './migrate.js';
@@ -148,6 +149,32 @@ describe('athlete, assignment and history', () => {
     await expect(
       handle.db.insert(s.programAssignments).values({ ...values, status: 'PAUSED' }),
     ).resolves.toBeDefined();
+  });
+
+  it('refuses a state write that would overwrite a change made since the read (COM-55)', async () => {
+    const repo = drizzleAssignmentRepo(handle.db);
+    const before = await repo.findById(assignmentId);
+    if (!before) throw new Error('assignment missing');
+
+    // dva zahteva koja su pročitala isto stanje: prijava bola i finish u istoj sekundi
+    const first = await repo.saveState(assignmentId, { pain: 'flag' }, 2, before.stateRevision);
+    expect(first).toBe(before.stateRevision + 1);
+    const second = await repo.saveState(assignmentId, { decisions: 'x' }, 2, before.stateRevision);
+    expect(second).toBeNull();
+
+    // stanje je ostalo ono koje je stiglo prvo; drugi zahtev mora da ponovi posao
+    const after = await repo.findById(assignmentId);
+    expect(after?.state).toEqual({ pain: 'flag' });
+    expect(after?.stateRevision).toBe(before.stateRevision + 1);
+
+    // ko pročita ponovo, prolazi
+    const retried = await repo.saveState(
+      assignmentId,
+      { decisions: 'x' },
+      2,
+      after?.stateRevision ?? 0,
+    );
+    expect(retried).toBe(before.stateRevision + 2);
   });
 
   it('rejects an assignment of an unpublished template version', async () => {

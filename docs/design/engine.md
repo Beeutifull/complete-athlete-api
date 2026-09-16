@@ -579,7 +579,50 @@ dužine, sa pulsom i RPE iz plana.
   u `decide`, pa se svuda dosledno koriste podrazumevani koraci (šipka 2,5, sprava 5, bučice 2).
   Pravo rešenje je opis sale u profilu, što je zaseban tiket.
 
-## 33. Šta ostaje
+## 33. Nalazi iz recenzije, drugi deo: stanje i tok bola (COM-55)
+
+### 33.1 Dva zahteva više ne pišu jedan preko drugog
+
+`saveState` je bio slep `UPDATE ... SET state = $1`. Prijava bola i `finish` koji se preklope oba
+su čitala isto stanje i oba ga pisala; ko je stigao drugi, brisao je ono što je prvi upisao — a to
+je moglo da bude baš oznaka bola. Sada `program_assignments` nosi `state_revision`, a upis prolazi
+samo ako je revizija ona koju je zahtev pročitao.
+
+Broj, ne `updated_at`: vremenska oznaka u bazi ima mikrosekunde koje JS `Date` ne vidi, pa se
+poređenje nikad ne bi poklopilo (prvi pokušaj je to i pokazao — svaki `finish` je vraćao 409).
+
+Šta se dešava kad provera padne, zavisi od toga šta se pisalo:
+
+| Upis | Na sudaru |
+| -- | -- |
+| dnevni prolaz (umor, gate-ovi, faza) i Pravilo D | tiho odustaje — to je preračun, sledeći zahtev ga radi ponovo |
+| poništavanje procene umora na startu sesije | tiho odustaje — drugi je već pomerio stanje |
+| prijava bola, odgovor na pitanje, crvena zastavica, odgovor o lakoj nedelji, `finish` | 409 — nose odluku, i tiho gubljenje je gore od ponavljanja zahteva |
+
+### 33.2 Ponovljena prijava bola je ista prijava
+
+Prijava bola nije u transakciji: red u `pain_reports` se upiše pre stanja, pa je klijent koji
+ponovi zahtev posle prekida veze dobijao **drugi korak lestvice** za isti bol, i brojač oznake za
+jedan viši — a brojač je ono što posle tri puta šalje atletu na pregled.
+
+Umesto transakcije (koja bi tražila da repo-i dele konekciju), prijava sada nosi `reportId` koji
+klijent sam dodeljuje: upis je `ON CONFLICT DO NOTHING`, brojač koraka ne računa prijavu koja se
+upravo obrađuje, a oznaka pamti `lastReportId` i odbija da dvaput upije isti izveštaj. Bez id-ja
+se ponaša kao i pre.
+
+### 33.3 Drugi korak imenuje zamenu
+
+Poruka je govorila „menjamo vežbu za onu koja taj zglob ne opterećuje", a odgovor nije nosio koju.
+Sada nosi, i to tako što se pita razrešavač — ista vežba koju će plan prikazati, ne drugi izbor po
+istim pravilima.
+
+### 33.4 Test koji je udarao u zid
+
+Auth ograničenje od deset pokušaja u minutu je globalna konstanta, pa je fajl sa jedanaest atleta
+dobijao 429 koji se dalje čitao kao 401. Kad aplikacija dobije `rateLimitMax` (samo testovi), isti
+broj sada važi i za prijavu i registraciju.
+
+## 34. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

@@ -16,6 +16,8 @@ export interface AssignmentRow {
   state: Record<string, unknown>;
   stateVersion: number;
   createdAt: Date;
+  /** Bumped by every state write; `saveState` compares against it (COM-55). */
+  stateRevision: number;
 }
 
 export interface AssignmentRepo {
@@ -30,7 +32,18 @@ export interface AssignmentRepo {
   active(athleteId: string): Promise<AssignmentRow | undefined>;
   findById(id: string): Promise<AssignmentRow | undefined>;
   setCurrentWeek(id: string, week: number): Promise<void>;
-  saveState(id: string, state: unknown, stateVersion: number): Promise<void>;
+  /**
+   * Compare-and-set on `stateRevision` (COM-55). Two requests that read the same state and both
+   * write it — a pain report and a finish landing in the same second — used to silently overwrite
+   * each other, and the one that lost could be the pain flag. Returns the new revision, or null
+   * when somebody else wrote first; the caller decides whether that is a retry or a 409.
+   */
+  saveState(
+    id: string,
+    state: unknown,
+    stateVersion: number,
+    expectedRevision: number,
+  ): Promise<number | null>;
   setParameterValues(id: string, values: ParameterValues): Promise<void>;
 }
 
@@ -47,6 +60,8 @@ const columns = {
   state: programAssignments.state,
   stateVersion: programAssignments.stateVersion,
   createdAt: programAssignments.createdAt,
+  /** The compare-and-set key for `saveState`. */
+  stateRevision: programAssignments.stateRevision,
 };
 
 export function drizzleAssignmentRepo(db: Db): AssignmentRepo {
@@ -77,11 +92,23 @@ export function drizzleAssignmentRepo(db: Db): AssignmentRepo {
         .limit(1);
       return row;
     },
-    async saveState(id, state, stateVersion) {
-      await db
+    async saveState(id, state, stateVersion, expectedRevision) {
+      const written = await db
         .update(programAssignments)
-        .set({ state: state as Record<string, unknown>, stateVersion, updatedAt: new Date() })
-        .where(eq(programAssignments.id, id));
+        .set({
+          state: state as Record<string, unknown>,
+          stateVersion,
+          stateRevision: expectedRevision + 1,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(programAssignments.id, id),
+            eq(programAssignments.stateRevision, expectedRevision),
+          ),
+        )
+        .returning({ stateRevision: programAssignments.stateRevision });
+      return written[0]?.stateRevision ?? null;
     },
     async setParameterValues(id, values) {
       await db

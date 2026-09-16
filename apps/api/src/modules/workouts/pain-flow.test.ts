@@ -128,6 +128,49 @@ describe('lestvica bola u sesiji ide jedan korak po seriji (dokument 09 §3)', (
     expect(third.json().redFlagQuestions).toHaveLength(5);
   });
 
+  it('ponovljena prijava je ista prijava, a drugi korak imenuje zamenu (COM-55)', async () => {
+    const id = await athleteWithPlan('ladder-retry@example.com');
+    const day = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);
+    const workoutId = day.json().workout.id as string;
+    await post(`/workouts/${workoutId}/start`, {});
+
+    const reportId = '0192f0a0-0000-7000-8000-000000000001';
+    const body = {
+      joint: 'knee_l',
+      class: 'BOL_U_ZGLOBU',
+      severity: 4,
+      exerciseId: 'back_squat',
+      reportId,
+    };
+    const first = await post(`/workouts/${workoutId}/pain`, body);
+    expect(first.json().ladder.step).toBe(1);
+    expect(first.json().flag.count).toBe(1);
+    expect(first.json().substitute).toBeNull();
+
+    // klijentu je pukla veza, pa šalje istu prijavu ponovo: ni lestvica ni brojač ne mrdaju
+    const retry = await post(`/workouts/${workoutId}/pain`, body);
+    expect(retry.statusCode).toBe(201);
+    expect(retry.json().id).toBe(reportId);
+    expect(retry.json().ladder.step).toBe(1);
+    expect(retry.json().flag.count).toBe(1);
+
+    // nova prijava, novi id → lestvica ide dalje i imenuje vežbu koja menja čučanj
+    const next = await post(`/workouts/${workoutId}/pain`, {
+      ...body,
+      reportId: '0192f0a0-0000-7000-8000-000000000002',
+    });
+    expect(next.json().ladder.action).toBe('SUBSTITUTE');
+    expect(next.json().flag.count).toBe(2);
+    const substitute = next.json().substitute as { exerciseId: string; nameSr: string } | null;
+    expect(substitute).not.toBeNull();
+    expect(substitute?.exerciseId).not.toBe('back_squat');
+
+    // ista vežba koju plan i prikazuje umesto čučnja
+    const after = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);
+    const swapped = slotsOf(after.json()).find((sl) => sl.substitutedFor === 'back_squat');
+    expect(swapped?.exerciseId).toBe(substitute?.exerciseId);
+  });
+
   it('oštar bol preskače lestvicu i prekida vežbu odmah', async () => {
     const id = await athleteWithPlan('sharp@example.com');
     const day = await get(`/athletes/${id}/workouts/today?date=2026-09-28`);

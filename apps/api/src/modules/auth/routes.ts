@@ -29,9 +29,15 @@ export const MeResponse = z.object({
 });
 
 /** Tight limits on credential endpoints; everything else uses the global default. */
-const authRateLimit = { max: 10, timeWindow: '1 minute' } as const;
+export const AUTH_RATE_LIMIT_MAX = 10;
 
-export async function authRoutes(app: FastifyInstance, service: AuthService): Promise<void> {
+export async function authRoutes(
+  app: FastifyInstance,
+  service: AuthService,
+  /** Raised in tests, where one file legitimately registers more accounts than a human would. */
+  credentialMax: number = AUTH_RATE_LIMIT_MAX,
+): Promise<void> {
+  const authRateLimit = { max: credentialMax, timeWindow: '1 minute' } as const;
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const userAgent = (h: Record<string, unknown>) =>
     typeof h['user-agent'] === 'string' ? h['user-agent'].slice(0, 200) : undefined;
@@ -82,7 +88,7 @@ export async function authRoutes(app: FastifyInstance, service: AuthService): Pr
   typed.post(
     '/auth/refresh',
     {
-      config: { public: true, rateLimit: { max: 30, timeWindow: '1 minute' } },
+      config: { public: true, rateLimit: { max: Math.max(credentialMax, 30), timeWindow: '1 minute' } },
       schema: {
         tags: ['auth'],
         summary: 'Rotate a refresh token for a new pair; reuse revokes the whole session family',

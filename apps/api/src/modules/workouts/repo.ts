@@ -1,6 +1,6 @@
 import type { CheckIn, ResolvedSession } from '@complete-athlete/domain';
 import { hrDriftPct } from '@complete-athlete/engine';
-import { and, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, ne } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { cardioLogs, exerciseSets, painReports, workouts } from '../../db/schema.js';
 
@@ -62,6 +62,8 @@ export interface WorkoutRepo {
   /** Everything the fatigue signals read, over one window (document 13 §2). */
   fatigueRows(athleteId: string, from: string, to: string): Promise<FatigueRows>;
   insertPain(row: {
+    /** The client's id, so a retried report is the same report (COM-55). */
+    id: string;
     athleteId: string;
     workoutId: string;
     exerciseSetId?: string | undefined;
@@ -72,8 +74,11 @@ export interface WorkoutRepo {
     note?: string | undefined;
   }): Promise<{ id: string }>;
   painExerciseIds(workoutId: string): Promise<string[]>;
-  /** Reports already made for this joint in this session: the ladder takes one step per set. */
-  painReportCount(workoutId: string, joint: string): Promise<number>;
+  /**
+   * Reports already made for this joint in this session: the ladder takes one step per set.
+   * `exceptId` leaves out the report being handled, so a retry lands on the same step.
+   */
+  painReportCount(workoutId: string, joint: string, exceptId?: string): Promise<number>;
   /** Load of the last set logged for this exercise today; step 1 of the ladder takes 20% off it. */
   lastLoggedKg(workoutId: string, exerciseId: string): Promise<number | null>;
   /** Logged sets of one exercise across finished workouts, newest first. */
@@ -319,6 +324,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         .insert(painReports)
         .values({
           athleteId: row.athleteId,
+          id: row.id,
           workoutId: row.workoutId,
           exerciseSetId: row.exerciseSetId ?? null,
           exerciseId: row.exerciseId ?? null,
@@ -327,11 +333,12 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           severity: row.severity,
           note: row.note ?? null,
         })
+        // A retry of the same report is the same report, not a second one.
+        .onConflictDoNothing({ target: painReports.id })
         .returning({ id: painReports.id });
-      if (!inserted) throw new Error('insert pain_reports returned nothing');
-      return inserted;
+      return inserted ?? { id: row.id };
     },
-    async painReportCount(workoutId, joint) {
+    async painReportCount(workoutId, joint, exceptId) {
       const rows = await db
         .select({ id: painReports.id })
         .from(painReports)
@@ -339,6 +346,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           and(
             eq(painReports.workoutId, workoutId),
             eq(painReports.joint, joint),
+            ...(exceptId ? [ne(painReports.id, exceptId)] : []),
             // Every class that moves the ladder counts, sharp pain included: after a stop, the
             // next report on the same joint must not offer "shorten the range and carry on".
             inArray(painReports.class, ['BOL_U_ZGLOBU', 'NELAGODNOST', 'OSTAR_ILI_NEOBICAN']),
