@@ -1,7 +1,7 @@
 import type { ParameterValues } from '@complete-athlete/domain';
 import { WEEKDAYS } from '@complete-athlete/engine';
 import type { ContentCache } from '../../lib/content.js';
-import { weekdayOf } from '../../lib/dates.js';
+import { addDays, weekdayOf } from '../../lib/dates.js';
 import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import type { AssessmentRepo } from '../assessments/repo.js';
 import type { AthleteService } from '../athletes/service.js';
@@ -32,8 +32,16 @@ export function assignmentService(
       input: CreateAssignmentInput,
     ): Promise<AssignmentRow> {
       await access.assertAccess(userId, athleteId);
-      if (await repo.active(athleteId))
-        throw new ConflictError('athlete already has an ACTIVE assignment');
+      const open = await repo.active(athleteId);
+      if (open) {
+        // A plan whose last week has passed is over; it must not block the next one (COM-61).
+        const template = await content.template(open.templateId, open.templateVersion);
+        const weeks = template.blocks.reduce((sum, b) => sum + b.meta.weeks, 0);
+        const lastDay = addDays(open.startDate, weeks * 7 - 1);
+        if (lastDay >= todayIso())
+          throw new ConflictError('athlete already has an ACTIVE assignment');
+        await repo.complete(open.id);
+      }
       const assessment = await assessments.latest(athleteId);
       if (!assessment?.derived)
         throw new ConflictError('an assessment is required before assigning a program');
@@ -160,4 +168,9 @@ function firstDay(dayMapping: Readonly<Record<string, string>>): string | undefi
     if (index >= 0 && (earliest === undefined || index < earliest)) earliest = index;
   }
   return earliest === undefined ? undefined : WEEKDAYS[earliest];
+}
+
+/** Today in UTC: the plan's last day is a date, and a date is the same everywhere it is compared. */
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
 }

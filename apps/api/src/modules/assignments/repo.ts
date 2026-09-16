@@ -45,6 +45,8 @@ export interface AssignmentRepo {
     expectedRevision: number,
   ): Promise<number | null>;
   setParameterValues(id: string, values: ParameterValues): Promise<void>;
+  /** Closes a plan whose last week has passed, so the next one can be assigned (COM-61). */
+  complete(id: string): Promise<void>;
 }
 
 const columns = {
@@ -114,6 +116,12 @@ export function drizzleAssignmentRepo(db: Db): AssignmentRepo {
       await db
         .update(programAssignments)
         .set({ parameterValues: values, updatedAt: new Date() })
+        .where(eq(programAssignments.id, id));
+    },
+    async complete(id) {
+      await db
+        .update(programAssignments)
+        .set({ status: 'COMPLETED', updatedAt: new Date() })
         .where(eq(programAssignments.id, id));
     },
     async setCurrentWeek(id, week) {
