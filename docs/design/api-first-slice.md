@@ -191,3 +191,20 @@ ne dešava samo od sebe pri čitanju — dok god nema novog plana, stari ostaje 
 Ponovna procena na koju poruka upućuje je nedelja procene iz COM-59: isti protokol, iste rampe,
 novi e1RM. Šta se dešava sa oznakama bola i nivoima skillova pri prelasku na novi plan ostaje
 otvoreno (COM-58: stanje živi u dodeli, pa ga nova dodela ne nasleđuje).
+
+## Prekid sesije i ispravka posle kraja (COM-63)
+
+Mapa tokova (tok 08) je pokazala dva koraka bez rute: „morao sam da odem" i „pogrešno sam upisao".
+
+| Ruta | Šta radi |
+| -- | -- |
+| `POST /workouts/:id/abandon` | status `ABANDONED`; upisane serije ostaju; engine ne odlučuje; završen trening je 409 |
+| `PUT /workouts/:id/sets/:setId` na završenom treningu | zapis se ispravi, a odluka za tu vežbu se **donese ponovo** ako ovaj trening drži poslednju reč o njoj |
+
+| Odluka | Zašto |
+| -- | -- |
+| Prekinuta sesija sa bar jednom odrađenom serijom **nije propuštena** | Dokument 13 §2: propuštena = nije odrađena ni pomerena. Sesija koju je atleta napustio posle rada je trenirana, ako i manje nego što je planirano; da se broji kao propust, dva prekida bi digla signal umora zbog života, ne zbog treninga. Prazan prekid se broji. |
+| Prekinuta sesija se ne može završiti | Pola sesije nije dokaz ni za ni protiv težine; da se kasnije „završi", pola sesije bi postavilo težine sledeće nedelje. |
+| Ispravka ide **istim putem kao `finish`** | Odlučivanje po slotu je izdvojeno u jednu funkciju koju zovu i kraj sesije i ispravka. Da postoje dve kopije, razišle bi se pri prvoj izmeni pravila. |
+| Ispravka odlučuje ponovo samo dok ova sesija drži poslednju reč | Ako je kasnija sesija već odlučila o toj vežbi, stanje je otišlo dalje i ispravljen broj ga ne vraća — istorija se ispravi, plan ne. |
+| Kalibracioni delta te sesije se prvo skine, pa doda ponovo | Inače bi jedna sesija ostavila dva unosa, a kalibracija bi izgledala završena jednu sesiju ranije. |

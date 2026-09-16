@@ -251,8 +251,11 @@ describe('week 1 (CALIBRATION): logging and finishing', () => {
     expect(
       res.json().decisions.find((d: { exerciseId: string }) => d.exerciseId === 'back_squat'),
     ).toBeDefined();
+    // a set may still be corrected after finish (COM-63): the record is fixed, and the engine's
+    // verdict for that exercise is redone while this session holds the last word on it
     const sets2 = await put(`/workouts/${workoutId}/sets/${sets[0]?.id}`, { actualReps: 6 });
-    expect(sets2.statusCode).toBe(409);
+    expect(sets2.statusCode).toBe(200);
+    expect(sets2.json().actualReps).toBe(6);
   });
 });
 

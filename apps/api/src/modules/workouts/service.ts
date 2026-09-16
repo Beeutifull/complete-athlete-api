@@ -315,9 +315,14 @@ export function workoutService(
         };
       });
     // Document 13 §2 counts missed **strength** sessions; a skipped Zone 2 day is not fatigue.
+    // "Missed" is "not trained" (document 13 §2): a session the athlete had to leave after real
+    // work is trained, if less than planned, and must not read as a compliance signal (COM-63).
     const missedStrength = rows.sessions
       .filter(
-        (session) => session.status === 'ABANDONED' && strengthSessions.has(session.sessionId),
+        (session) =>
+          session.status === 'ABANDONED' &&
+          strengthSessions.has(session.sessionId) &&
+          session.loggedStrengthSets === 0,
       )
       .map((session) => session.date);
     const painDays = [
@@ -526,6 +531,204 @@ export function workoutService(
         ...(state.measured?.zone2 && !zone2 ? { zone2: state.measured.zone2 } : {}),
       },
     };
+  }
+
+  /**
+   * The engine's verdict on the logged sets of a session, slot by slot (document 06 §3). Shared
+   * by `finish` and by a correction made after it (COM-63): a set corrected at home has to be
+   * judged exactly the way the original was, or the two paths drift apart. `onlyExerciseId`
+   * narrows a re-judgement to the one exercise the correction touched.
+   */
+  async function judgeSession(input: {
+    userId: string;
+    workout: WorkoutRow;
+    assignment: AssignmentRow;
+    state: AssignmentState;
+    onlyExerciseId?: string | undefined;
+  }): Promise<{
+    state: AssignmentState;
+    decisions: ExerciseDecision[];
+    planned: ResolvedSession;
+    sets: SetRow[];
+  }> {
+    const { userId, workout, assignment } = input;
+    const workoutId = workout.id;
+    let state = input.state;
+    const [template, exercises, skills] = await Promise.all([
+      content.template(assignment.templateId, assignment.templateVersion),
+      content.exercises(),
+      content.skills(),
+    ]);
+    const athlete = await access.assertAccess(userId, workout.athleteId);
+    // The calendar week the session was planned in, so the gates that shaped it shape it again.
+    const calendarWeek = Math.floor(daysBetween(assignment.startDate, workout.plannedOn) / 7) + 1;
+    const { session: planned, slotRules } = resolveDetailed({
+      template,
+      blockId: workout.blockId,
+      weekIndex: workout.weekIndex,
+      calendarWeek,
+      sessionId: workout.sessionId,
+      date: workout.plannedOn,
+      athlete: {
+        parameterValues: assignment.parameterValues as ParameterValues,
+        exercises,
+        skills: skills as ReadonlyMap<string, SkillLadderSpec>,
+        // The same inputs the session was planned with. `openGates` in particular decides the
+        // **structure** (document 08 §4): a gate that added a slot when the athlete saw the
+        // session must add it here too, or every rule after it would judge another exercise's
+        // sets — the sets are stored by section and slot index.
+        state: {
+          loads: stateLoads(state),
+          durations: stateDurations(state),
+          skillLevels: stateSkillLevels(state),
+          returnCaps: stateReturnCaps(state),
+          deloadActive: workout.phase === 'DELOAD',
+          ...(stateZone2Minutes(state, planWeekOf(template, workout.blockId, workout.weekIndex))
+            ? {
+                zone2Minutes: stateZone2Minutes(
+                  state,
+                  planWeekOf(template, workout.blockId, workout.weekIndex),
+                ),
+              }
+            : {}),
+          ...(state.intervals ? { intervalStage: state.intervals.stage } : {}),
+          ...(state.measured ? { measured: state.measured } : {}),
+          ...(state.openGates ? { openGates: state.openGates } : {}),
+        },
+        live: liveSafety(athlete, state, exercises, workout.checkIn ?? undefined),
+      },
+    });
+
+    const sets = await repo.sets(workoutId);
+    // pain reported during this session, plus flags still standing from earlier ones
+    const painful = new Set([
+      ...(await repo.painExerciseIds(workoutId)),
+      ...painfulExerciseIds(state, exercises.values()),
+    ]);
+    const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
+    const parameterValues = assignment.parameterValues as ParameterValues;
+    const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
+    // Was this session planned in a week the plan is repeating (document 08 §3)? Derived from
+    // the day it was planned for, so it stays true when the athlete finishes the session late.
+    const repeatedWeek = isRepeatedWeek(state.phase?.checks, calendarWeek);
+    const at = new Date();
+    const decisions: ExerciseDecision[] = [];
+
+    for (const rule of slotRules) {
+      const slotSets = sets.filter(
+        (s) => s.sectionIndex === rule.sectionIndex && s.slotIndex === rule.slotIndex,
+      );
+      if (slotSets.length === 0) continue;
+      const logged = slotSets.filter((s) => s.completed || s.actualReps !== null);
+      // a slot nobody touched is not evidence for or against the load
+      if (logged.length === 0) continue;
+      const exerciseId = logged[0]?.exerciseId ?? rule.exerciseId;
+      if (input.onlyExerciseId !== undefined && exerciseId !== input.onlyExerciseId) continue;
+      const exercise = exercises.get(exerciseId);
+      if (!exercise) continue;
+      const currentKg =
+        logged.find((s) => s.actualKg !== null)?.actualKg ??
+        rule.plannedKg ??
+        slotSets[0]?.plannedKg ??
+        0;
+      const decision = decide({
+        rule: engineRule(
+          rule,
+          state.exercises[exerciseId]?.freezeStepUntilWeek,
+          workout.weekIndex,
+          repeatedWeek,
+        ),
+        phase: workout.phase as Parameters<typeof decide>[0]['phase'],
+        pain: painful.has(exerciseId),
+        readiness: readiness?.signal ?? 'NORMAL',
+        session: {
+          currentKg,
+          plannedReps: plannedRepsOf(rule),
+          sets: logged.map((s) => ({
+            reps: s.actualReps ?? 0,
+            kg: s.actualKg ?? undefined,
+            seconds: s.actualSeconds ?? undefined,
+            meters: s.actualMeters ?? undefined,
+            strict: s.strict ?? undefined,
+            rpe: s.rpe ?? undefined,
+            completed: s.completed,
+          })),
+          step: { mode: exercise.stepMode, kg: exercise.stepKg },
+          // Rule C and Rule E measure against what the session actually prescribed.
+          ...(targetDurationOf(state, exerciseId, slotSets[0]) !== undefined
+            ? { targetDuration: targetDurationOf(state, exerciseId, slotSets[0]) }
+            : {}),
+        },
+        ...(workout.phase === 'CALIBRATION'
+          ? {
+              calibration: {
+                plannedRpe: slotSets[0]?.plannedRpeMax ?? rule.prescription.maxRpe ?? 5,
+              },
+            }
+          : {}),
+        ...(retrainingFor(parameterValues, state, exerciseId, planWeek) ?? {}),
+        ...skillInput(rule, skills, state, parameterValues, {
+          weekIndex: planWeek,
+          // Document 11 §8: the test is the FIRST set of the SKILL section, and it does not
+          // run under a REDUCED check-in, in a deload, or with a pain flag on the ladder.
+          testable:
+            logged[0]?.setIndex === 1 &&
+            readiness?.signal !== 'REDUCED' &&
+            workout.phase !== 'DELOAD' &&
+            !painful.has(exerciseId),
+        }),
+      });
+      state = recordDecision({
+        state,
+        exerciseId,
+        decision,
+        weekIndex: workout.weekIndex,
+        workoutId,
+        at: at.toISOString(),
+        usedKg: currentKg,
+        ...(decision.calibrationDelta !== undefined
+          ? { calibrationDelta: decision.calibrationDelta }
+          : {}),
+      });
+      decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
+    }
+
+    return { state, decisions, planned, sets };
+  }
+
+  /**
+   * Re-judges one exercise of a finished session after a correction (COM-63), through the same
+   * path `finish` took. Nothing happens when a later session already decided on that exercise.
+   */
+  async function rejudge(userId: string, workout: WorkoutRow, exerciseId: string): Promise<void> {
+    const assignment = await assignments.findById(workout.assignmentId);
+    if (!assignment) return;
+    const state = readState(assignment.state);
+    const previous = state.exercises[exerciseId];
+    if (previous?.last?.workoutId !== workout.id) return;
+    // The original verdict left one calibration delta for this session; the redo adds its own,
+    // and two entries for one session would let calibration look complete a session early.
+    const base: AssignmentState = {
+      ...state,
+      exercises: {
+        ...state.exercises,
+        [exerciseId]: {
+          ...previous,
+          ...(workout.phase === 'CALIBRATION' && previous.calibrationDeltas
+            ? { calibrationDeltas: previous.calibrationDeltas.slice(0, -1) }
+            : {}),
+        },
+      },
+    };
+    const judged = await judgeSession({
+      userId,
+      workout,
+      assignment,
+      state: base,
+      onlyExerciseId: exerciseId,
+    });
+    if (judged.decisions.length === 0) return;
+    await writeState(assignment.id, judged.state, assignment.stateRevision);
   }
 
   /**
@@ -933,7 +1136,7 @@ export function workoutService(
       patch: SetPatch,
     ): Promise<SetRow> {
       const workout = await load(userId, workoutId);
-      if (workout.status === 'COMPLETED') throw new ConflictError('workout is already finished');
+      if (workout.status === 'ABANDONED') throw new ConflictError('workout was abandoned');
       const existing = await repo.findSet(workoutId, setId);
       if (!existing) throw new NotFoundError('set in workout', setId);
       if (patch.exerciseId && patch.exerciseId !== existing.exerciseId) {
@@ -941,8 +1144,41 @@ export function workoutService(
         patch.plannedExerciseId = existing.plannedExerciseId ?? existing.exerciseId;
       }
       const updated = await repo.updateSet(setId, patch);
+      if (workout.status === 'COMPLETED') {
+        // A correction made at home (COM-63). The record is fixed either way; the engine's verdict
+        // is redone only while this session still holds the last word on that exercise — once a
+        // later session has decided, the state has moved on and a fixed number cannot pull it back.
+        await rejudge(userId, workout, updated.exerciseId);
+        return updated;
+      }
       if (!workout.startedAt) await repo.start(workoutId, workout.checkIn ?? null, new Date());
       return updated;
+    },
+
+    /**
+     * POST /workouts/:id/abandon: "I had to leave" (COM-63). The sets already logged stay in the
+     * record; the engine decides nothing, because half a session is evidence neither for nor
+     * against a load. Whether it counts as a missed session is decided where fatigue is read.
+     */
+    async abandon(userId: string, workoutId: string): Promise<WorkoutRow> {
+      const workout = await load(userId, workoutId);
+      if (workout.status === 'COMPLETED') throw new ConflictError('workout is already finished');
+      if (workout.status === 'ABANDONED') return workout;
+      const abandoned = await repo.abandon(workoutId, new Date());
+      // Today's fatigue reading may have counted on this session; it is read again tomorrow.
+      const assignment = await assignments.findById(workout.assignmentId);
+      if (assignment) {
+        const state = readState(assignment.state);
+        if (state.checkedOn !== undefined) {
+          await assignments.saveState(
+            assignment.id,
+            { ...state, checkedOn: undefined },
+            ASSIGNMENT_STATE_VERSION,
+            assignment.stateRevision,
+          );
+        }
+      }
+      return abandoned;
     },
 
     /** POST /workouts/:id/cardio: the aerobic block of a session (document 06 §7 reads these). */
@@ -1217,144 +1453,15 @@ export function workoutService(
       if (workout.status === 'COMPLETED') {
         return { workout, decisions: storedDecisions(state, workoutId), alreadyFinished: true };
       }
+      // Abandoned means "I had to leave": nothing here is evidence, and finishing it later would
+      // let half a session set next week's loads (COM-63).
+      if (workout.status === 'ABANDONED') throw new ConflictError('workout was abandoned');
 
-      const [template, exercises, skills] = await Promise.all([
-        content.template(assignment.templateId, assignment.templateVersion),
-        content.exercises(),
-        content.skills(),
-      ]);
-      const athlete = await access.assertAccess(userId, workout.athleteId);
-      // The calendar week the session was planned in, so the gates that shaped it shape it again.
-      const calendarWeek = Math.floor(daysBetween(assignment.startDate, workout.plannedOn) / 7) + 1;
-      const { session: planned, slotRules } = resolveDetailed({
-        template,
-        blockId: workout.blockId,
-        weekIndex: workout.weekIndex,
-        calendarWeek,
-        sessionId: workout.sessionId,
-        date: workout.plannedOn,
-        athlete: {
-          parameterValues: assignment.parameterValues as ParameterValues,
-          exercises,
-          skills: skills as ReadonlyMap<string, SkillLadderSpec>,
-          // The same inputs the session was planned with. `openGates` in particular decides the
-          // **structure** (document 08 §4): a gate that added a slot when the athlete saw the
-          // session must add it here too, or every rule after it would judge another exercise's
-          // sets — the sets are stored by section and slot index.
-          state: {
-            loads: stateLoads(state),
-            durations: stateDurations(state),
-            skillLevels: stateSkillLevels(state),
-            returnCaps: stateReturnCaps(state),
-            deloadActive: workout.phase === 'DELOAD',
-            ...(stateZone2Minutes(state, planWeekOf(template, workout.blockId, workout.weekIndex))
-              ? {
-                  zone2Minutes: stateZone2Minutes(
-                    state,
-                    planWeekOf(template, workout.blockId, workout.weekIndex),
-                  ),
-                }
-              : {}),
-            ...(state.intervals ? { intervalStage: state.intervals.stage } : {}),
-            ...(state.measured ? { measured: state.measured } : {}),
-            ...(state.openGates ? { openGates: state.openGates } : {}),
-          },
-          live: liveSafety(athlete, state, exercises, workout.checkIn ?? undefined),
-        },
-      });
-
-      const sets = await repo.sets(workoutId);
-      // pain reported during this session, plus flags still standing from earlier ones
-      const painful = new Set([
-        ...(await repo.painExerciseIds(workoutId)),
-        ...painfulExerciseIds(state, exercises.values()),
-      ]);
-      const readiness = workout.checkIn ? readinessSignal(workout.checkIn) : undefined;
+      const judged = await judgeSession({ userId, workout, assignment, state });
+      state = judged.state;
+      const { decisions, planned, sets } = judged;
       const parameterValues = assignment.parameterValues as ParameterValues;
-      const planWeek = planWeekOf(template, workout.blockId, workout.weekIndex);
-      // Was this session planned in a week the plan is repeating (document 08 §3)? Derived from
-      // the day it was planned for, so it stays true when the athlete finishes the session late.
-      const repeatedWeek = isRepeatedWeek(state.phase?.checks, calendarWeek);
       const at = new Date();
-      const decisions: ExerciseDecision[] = [];
-
-      for (const rule of slotRules) {
-        const slotSets = sets.filter(
-          (s) => s.sectionIndex === rule.sectionIndex && s.slotIndex === rule.slotIndex,
-        );
-        if (slotSets.length === 0) continue;
-        const logged = slotSets.filter((s) => s.completed || s.actualReps !== null);
-        // a slot nobody touched is not evidence for or against the load
-        if (logged.length === 0) continue;
-        const exerciseId = logged[0]?.exerciseId ?? rule.exerciseId;
-        const exercise = exercises.get(exerciseId);
-        if (!exercise) continue;
-        const currentKg =
-          logged.find((s) => s.actualKg !== null)?.actualKg ??
-          rule.plannedKg ??
-          slotSets[0]?.plannedKg ??
-          0;
-        const decision = decide({
-          rule: engineRule(
-            rule,
-            state.exercises[exerciseId]?.freezeStepUntilWeek,
-            workout.weekIndex,
-            repeatedWeek,
-          ),
-          phase: workout.phase as Parameters<typeof decide>[0]['phase'],
-          pain: painful.has(exerciseId),
-          readiness: readiness?.signal ?? 'NORMAL',
-          session: {
-            currentKg,
-            plannedReps: plannedRepsOf(rule),
-            sets: logged.map((s) => ({
-              reps: s.actualReps ?? 0,
-              kg: s.actualKg ?? undefined,
-              seconds: s.actualSeconds ?? undefined,
-              meters: s.actualMeters ?? undefined,
-              strict: s.strict ?? undefined,
-              rpe: s.rpe ?? undefined,
-              completed: s.completed,
-            })),
-            step: { mode: exercise.stepMode, kg: exercise.stepKg },
-            // Rule C and Rule E measure against what the session actually prescribed.
-            ...(targetDurationOf(state, exerciseId, slotSets[0]) !== undefined
-              ? { targetDuration: targetDurationOf(state, exerciseId, slotSets[0]) }
-              : {}),
-          },
-          ...(workout.phase === 'CALIBRATION'
-            ? {
-                calibration: {
-                  plannedRpe: slotSets[0]?.plannedRpeMax ?? rule.prescription.maxRpe ?? 5,
-                },
-              }
-            : {}),
-          ...(retrainingFor(parameterValues, state, exerciseId, planWeek) ?? {}),
-          ...skillInput(rule, skills, state, parameterValues, {
-            weekIndex: planWeek,
-            // Document 11 §8: the test is the FIRST set of the SKILL section, and it does not
-            // run under a REDUCED check-in, in a deload, or with a pain flag on the ladder.
-            testable:
-              logged[0]?.setIndex === 1 &&
-              readiness?.signal !== 'REDUCED' &&
-              workout.phase !== 'DELOAD' &&
-              !painful.has(exerciseId),
-          }),
-        });
-        state = recordDecision({
-          state,
-          exerciseId,
-          decision,
-          weekIndex: workout.weekIndex,
-          workoutId,
-          at: at.toISOString(),
-          usedKg: currentKg,
-          ...(decision.calibrationDelta !== undefined
-            ? { calibrationDelta: decision.calibrationDelta }
-            : {}),
-        });
-        decisions.push({ exerciseId, sectionType: rule.sectionType, ...decision });
-      }
 
       // The re-assessment measures where the athlete is now, and that is newer than the numbers
       // the assignment froze on day one (document 05 §7, document 08 §6).

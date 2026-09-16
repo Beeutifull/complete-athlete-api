@@ -409,6 +409,27 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
   );
 
   typed.post(
+    '/workouts/:id/abandon',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'Stop a started session; logged sets stay, the engine decides nothing',
+        params: WorkoutParams,
+        response: {
+          200: z.object({ workout: WorkoutSummary }),
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+          409: ErrorResponse,
+        },
+      },
+    },
+    async (request) => ({
+      workout: toWorkout(await service.abandon(request.user.id, request.params.id)),
+    }),
+  );
+
+  typed.post(
     '/workouts/:id/cardio',
     {
       schema: {
