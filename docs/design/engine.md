@@ -653,7 +653,47 @@ Uz to, predlog koji je „prerastao" svoj nivo više ne stoji na starom broju: p
 podiže na 3 dok čeka odgovor, a laka nedelja koja već traje prelazi u odmor od tog dana — to je
 baš slučaj iz dokumenta 13 §8: „laka nedelja nije vratila spremnost i koleno se javilo dva puta".
 
-## 35. Šta ostaje
+## 35. Nedelja procene (COM-59)
+
+Planska nedelja 7 je do sada bila prazna: blok `assessment_1` je imao samo `meta`, a `today()` je za
+svaku nedelju koja nije `TRAINING` vraćao `session: null`. Nije se dešavalo ništa — ni trening, ni
+novi e1RM, ni novi Zone 2 prozor — a Blok 2 se oslanja na oba.
+
+### 35.1 Nedelja postoji
+
+Blok procene dobija sesije sa **istim id-jevima** kao Blok 1 (A, Z, B, R, C), pa raspored i
+`dayMapping` rade nepromenjeni. Sadržaj je iz dokumenta 08 §6 i protokola iz dokumenta 05:
+
+| Dan | Sadržaj |
+| -- | -- |
+| A | rampe squat i hinge (4 × 6, stop na RPE 7,5–8), telo i testovi pokreta idu kroz `POST /assessments` |
+| Z | Zone 2 40 min + mobilnost |
+| B | testovi relativne snage (pull-up, vis, L-sit, sklek), rampe bench i pull, aerobni test 20 min |
+| R | mobilnost kao u Bloku 1 |
+| C | Zone 2 30 min + lagan skill rad na RIR 3 |
+
+Testovi relativne snage u sesiji B stoje u **SKILL** sekciji sa `skill_level` pravilom: Pravilo E
+već tretira prvu seriju SKILL sekcije kao test (dokument 11 §8), pa ponovna procena kroz njega
+ažurira nivoe lestvica bez ijedne nove grane. Lagan rad u subotu je zato u `CALISTHENICS` sekciji
+sa pravilom `none` — da se nivo ne bi „testirao" drugi put u istoj nedelji.
+
+### 35.2 Šta procena radi planu
+
+Rampe nose `progression: none`, pa `decide` vraća DEFER i procena sama po sebi ne pomera nijednu
+težinu. Posle sesije se, za fazu ASSESSMENT, iz upisanih serija izvlači ono što procena meri:
+
+* **novi e1RM** iz najbolje serije na RPE ≥ 7 i ≤ 8 ponavljanja (dokument 05 §3.4) → `state.measured.e1rm`
+* **nova težina na čekanju se briše** za tu vežbu: DEFER bi inače ostavio poslednju težinu rampe kao radnu težinu sledećeg bloka
+* rampa koja nikad nije stigla do RPE 7 daje `poslednja težina × 0,90` (dokument 05 §4.2)
+* **novi Zone 2 prozor** iz drifta aerobnog testa (dokument 05 §4.3: < 3,5% → +5, 3,5–5% → isto, > 5% → −5)
+
+`parameterValues` ostaju zamrznuti namerno (COM-47); `state.measured` je noviji broj i razrešavač
+mu daje prednost. **Zaštitna nedelja se ne ponavlja** (dokument 08 §6): kad težina dolazi iz ponovne
+procene, koristi se pun `pct(r, cilj)` od prve nedelje bloka, jer targeti Bloka 2 već nose rampu
+nazad ([6,5, 7,5] pa [7, 8]). Za referentnog atletu koji odradi rampu 90 kg × 6 na RPE 7,5 to je
+e1RM 116 kg i prva nedelja Bloka 2 na `116 × pct(5; 6,5)` umesto na starih `103 × pct × 0,90`.
+
+## 36. Šta ostaje
 
 Makrociklus 2 (nedelje 13+) nije u seed-u, pa se ponavljanje podsetnika na proceni još ne vidi u
 praksi. `ifClosed.remind` je jedina grana koja ne dira strukturu sesije; kad stigne ekran za zadatke

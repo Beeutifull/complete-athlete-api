@@ -29,6 +29,12 @@ export interface InitialLoadInput {
   lastRampKg?: number | undefined;
   /** Plan's `weeks[].loadFactor` for protected statuses in weeks 1–2; defaults to 0.90 / 0.95 (document 05 §4.2). */
   loadFactor?: number | undefined;
+  /**
+   * The e1RM came from a re-assessment mid-plan, not from the first one (document 08 §6). The
+   * protective week is not repeated: the block's own weekly targets already carry the ramp back
+   * ([6.5, 7.5] then [7, 8] in block 2), so every week uses the full `pct(r, target)`.
+   */
+  afterReassessment?: boolean | undefined;
   rounding?: RoundingOptions | undefined;
 }
 
@@ -63,7 +69,9 @@ export function initialLoad(input: InitialLoadInput): InitialLoad {
     return { kg: null, rawKg: null, basis: 'none', factor: null, weekFactor: null };
   }
   let factor: number;
-  if (PROTECTED.has(input.status)) {
+  if (input.afterReassessment) {
+    factor = pct(input.reps, input.targetRpe);
+  } else if (PROTECTED.has(input.status)) {
     // Document 05 §4.2 writes pct(r, 6) because Block 1 main lifts target RPE 6; the pulldown
     // example in §8 (target 7 → pct(10, 7) × 0.90 = 43.5) shows the intent is pct(r, target).
     if (input.week === 1) factor = pct(input.reps, input.targetRpe) * (input.loadFactor ?? 0.9);
@@ -74,7 +82,7 @@ export function initialLoad(input: InitialLoadInput): InitialLoad {
   else if (input.week === 2) factor = pct(input.reps, input.targetRpe - 0.5);
   else factor = pct(input.reps, input.targetRpe);
   const weekFactor =
-    PROTECTED.has(input.status) && input.week <= 2
+    !input.afterReassessment && PROTECTED.has(input.status) && input.week <= 2
       ? (input.loadFactor ?? (input.week === 1 ? 0.9 : 0.95))
       : null;
   const raw = input.e1rm * factor;
