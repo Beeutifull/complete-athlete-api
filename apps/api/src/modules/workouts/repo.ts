@@ -123,6 +123,15 @@ export interface WorkoutRepo {
   lastLoggedKg(workoutId: string, exerciseId: string): Promise<number | null>;
   /** Logged sets of one exercise across finished workouts, newest first. */
   history(athleteId: string, exerciseId: string, limit: number): Promise<HistorySetRow[]>;
+  /**
+   * Completed sets of several exercises since a date, oldest first, with the session's phase
+   * (COM-64). One query for every main lift — the progress screen would otherwise fan out.
+   */
+  strengthSets(
+    athleteId: string,
+    exerciseIds: readonly string[],
+    from: string,
+  ): Promise<StrengthSetRow[]>;
 }
 
 const columns = {
@@ -536,6 +545,30 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
         .where(eq(painReports.workoutId, workoutId));
       return rows.map((r) => r.exerciseId).filter((id): id is string => id !== null);
     },
+    async strengthSets(athleteId, exerciseIds, from) {
+      if (exerciseIds.length === 0) return [];
+      return db
+        .select({
+          exerciseId: exerciseSets.exerciseId,
+          plannedOn: workouts.plannedOn,
+          phase: workouts.phase,
+          actualKg: exerciseSets.actualKg,
+          actualReps: exerciseSets.actualReps,
+          rpe: exerciseSets.rpe,
+        })
+        .from(exerciseSets)
+        .innerJoin(workouts, eq(exerciseSets.workoutId, workouts.id))
+        .where(
+          and(
+            eq(workouts.athleteId, athleteId),
+            eq(workouts.status, 'COMPLETED'),
+            gte(workouts.plannedOn, from),
+            eq(exerciseSets.completed, true),
+            inArray(exerciseSets.exerciseId, [...exerciseIds]),
+          ),
+        )
+        .orderBy(workouts.plannedOn, exerciseSets.setIndex);
+    },
     async history(athleteId, exerciseId, limit) {
       const recent = await db
         .select({ id: workouts.id })
@@ -677,6 +710,16 @@ export interface SetPatch {
   note?: string | null | undefined;
   exerciseId?: string | undefined;
   plannedExerciseId?: string | null | undefined;
+}
+
+/** What the progress screen needs of a set: enough for an e1RM and the day it belongs to. */
+export interface StrengthSetRow {
+  exerciseId: string;
+  plannedOn: string;
+  phase: string;
+  actualKg: number | null;
+  actualReps: number | null;
+  rpe: number | null;
 }
 
 export interface HistorySetRow extends SetRow {

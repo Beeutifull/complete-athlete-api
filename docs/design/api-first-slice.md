@@ -208,3 +208,23 @@ Mapa tokova (tok 08) je pokazala dva koraka bez rute: „morao sam da odem" i �
 | Ispravka ide **istim putem kao `finish`** | Odlučivanje po slotu je izdvojeno u jednu funkciju koju zovu i kraj sesije i ispravka. Da postoje dve kopije, razišle bi se pri prvoj izmeni pravila. |
 | Ispravka odlučuje ponovo samo dok ova sesija drži poslednju reč | Ako je kasnija sesija već odlučila o toj vežbi, stanje je otišlo dalje i ispravljen broj ga ne vraća — istorija se ispravi, plan ne. |
 | Kalibracioni delta te sesije se prvo skine, pa doda ponovo | Inače bi jedna sesija ostavila dva unosa, a kalibracija bi izgledala završena jednu sesiju ranije. |
+
+## Napredak iz jednog poziva (COM-64)
+
+Sve za ekran napretka je postojalo u engine-u, ali nijedna ruta to nije vraćala sabrano: aplikacija
+bi morala da povuče celu istoriju i sama računa. `GET /athletes/:id/progress` vraća četiri niza.
+
+| Deo | Odakle | Pravilo |
+| -- | -- | -- |
+| `strength` | završene serije glavnih vežbi | po sesiji najbolja serija koju `e1rm()` prihvata (RPE ≥ 7, ≤ 8 ponavljanja, dokument 05 §3.4); sesije u DELOAD fazi se ne računaju (dokument 13 §5) |
+| `strength[].points[].relative` | merenja tela | `e1RM / sedmodnevni prosek mase **na dan sesije**` (dokument 14 §7), `null` ispod četiri unosa; prosek tog dana, ne današnji, da istorija stoji |
+| `skills` | stanje dodele | trenutni nivo lestvice i koliko je sesija na njemu |
+| `zone2` | kardio zapisi | minuti unutar prozora po **planskoj** nedelji (ponovljena nedelja pada u nedelju koju je ponovila), pored onoga što je plan tražio |
+
+| Odluka | Zašto |
+| -- | -- |
+| Ruta vraća nizove, ne poređenje sa procenom | Dokument 14 §9: bez skora i ocene. „± 2,5% e1RM" je posao ekrana koji zna sa čim poredi. |
+| Glavne vežbe su one sa e1RM u proceni, plus ponovno izmerene | To je skup koji plan i sam prati; pomoćne vežbe imaju istoriju po vežbi (`…/exercises/:id/history`). |
+| Jedan upit po dimenziji nad celim opsegom | Tri upita za ceo plan, ne po sesiji. |
+| Vežba bez ijedne kvalifikovane serije ima **prazan** niz, ne nedostaje | Ekran zna šta prati i šta još nije mereno; odsutan ključ bi izgledao kao greška. |
+| Opseg seče na današnji dan | Sesija iz budućnosti ne postoji ni u stvarnosti; test koji ju je tražio bio je pogrešan, ne ruta. |
