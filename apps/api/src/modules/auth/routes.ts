@@ -88,7 +88,10 @@ export async function authRoutes(
   typed.post(
     '/auth/refresh',
     {
-      config: { public: true, rateLimit: { max: Math.max(credentialMax, 30), timeWindow: '1 minute' } },
+      config: {
+        public: true,
+        rateLimit: { max: Math.max(credentialMax, 30), timeWindow: '1 minute' },
+      },
       schema: {
         tags: ['auth'],
         summary: 'Rotate a refresh token for a new pair; reuse revokes the whole session family',
