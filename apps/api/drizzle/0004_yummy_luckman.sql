@@ -1,0 +1,1 @@
+ALTER TABLE "program_assignments" ADD COLUMN "state_revision" integer DEFAULT 0 NOT NULL;

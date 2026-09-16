@@ -207,6 +207,13 @@ export const programAssignments = pgTable(
     state: jsonb().$type<Record<string, unknown>>().notNull().default({}),
     /** Engine migrates state from older versions on read instead of a data rewrite. */
     stateVersion: smallint().notNull().default(1),
+    /**
+     * Bumped by every state write. Two requests that read the same state and both write it — a
+     * pain report and a finish in the same second — used to overwrite each other silently; this
+     * is what they compare against (COM-55). An integer, not `updated_at`: the timestamp carries
+     * microseconds the client never sees, so it can never be compared against reliably.
+     */
+    stateRevision: integer().notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

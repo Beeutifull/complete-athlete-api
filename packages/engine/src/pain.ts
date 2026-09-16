@@ -33,6 +33,12 @@ export interface PainFlag {
   exerciseIds: string[];
   /** Highest severity seen, 0–10. */
   severity: number;
+  /**
+   * The report this flag last folded in (COM-55). A client that retries after a timeout sends the
+   * same report again; without this the counter would climb twice for one piece of pain, and the
+   * counter is what sends the athlete to a physiotherapist.
+   */
+  lastReportId?: string | undefined;
 }
 
 /** The five questions a knee report opens (document 09 §5). Any yes stops lower-body work. */
@@ -64,6 +70,8 @@ export interface PainReportInput {
   exerciseId?: string | undefined;
   /** ISO date of the session the report came from. */
   on: string;
+  /** The client's id for this report, so a retry folds in once (COM-55). */
+  id?: string | undefined;
 }
 
 const RAISES_FLAG: ReadonlySet<PainClass> = new Set(['BOL_U_ZGLOBU', 'OSTAR_ILI_NEOBICAN']);
@@ -92,6 +100,8 @@ export function applyPainReport(
   report: PainReportInput,
 ): PainFlag | undefined {
   if (!raisesFlag(report)) return current;
+  // The same report twice is one report: a retry after a timeout must not escalate the joint.
+  if (report.id !== undefined && current?.lastReportId === report.id) return current;
   const count = (current?.count ?? 0) + 1;
   const exerciseIds = [
     ...new Set([
@@ -111,6 +121,7 @@ export function applyPainReport(
     lastReportAt: report.on,
     exerciseIds,
     severity: Math.max(current?.severity ?? 0, report.severity),
+    ...(report.id !== undefined ? { lastReportId: report.id } : {}),
   };
 }
 

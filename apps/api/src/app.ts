@@ -137,7 +137,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       const athletes = athleteService(athleteRepo);
       const assessmentRepo = drizzleAssessmentRepo(db);
       const assignmentRepo = drizzleAssignmentRepo(db);
-      await authRoutes(instance, authService(drizzleAuthRepo(db), tokens));
+      await authRoutes(
+        instance,
+        authService(drizzleAuthRepo(db), tokens),
+        // The credential limit follows the app's limit when one is set: a test file that registers
+        // a dozen athletes is not a brute-force attempt, and a 429 there reads as a 401 later.
+        options.rateLimitMax === undefined ? undefined : options.rateLimitMax,
+      );
       await athleteRoutes(instance, athletes);
       await assessmentRoutes(instance, assessmentService(assessmentRepo, athleteRepo, athletes));
       await assignmentRoutes(

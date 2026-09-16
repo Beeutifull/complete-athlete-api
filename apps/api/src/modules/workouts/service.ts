@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   CheckIn,
   Exercise,
@@ -73,7 +74,7 @@ import {
 import type { ContentCache } from '../../lib/content.js';
 import { addDays, daysBetween, todayIn, weekdayOf } from '../../lib/dates.js';
 import { AppError, ConflictError, NotFoundError } from '../../lib/errors.js';
-import type { AssignmentRepo } from '../assignments/repo.js';
+import type { AssignmentRepo, AssignmentRow } from '../assignments/repo.js';
 import type { AthleteRow } from '../athletes/repo.js';
 import type { AthleteService } from '../athletes/service.js';
 import type { HistorySetRow, SetPatch, SetRow, WorkoutRepo, WorkoutRow } from './repo.js';
@@ -391,6 +392,21 @@ export function workoutService(
     };
   }
 
+  /**
+   * Writes engine state and refuses to overwrite a change that landed since the read (COM-55).
+   * A pain report and a `finish` in the same second used to overwrite each other silently, and
+   * the write that lost could be the pain flag. Here the loser is told to try again instead.
+   */
+  async function writeState(id: string, state: AssignmentState, revision: number): Promise<number> {
+    const next = await assignments.saveState(id, state, ASSIGNMENT_STATE_VERSION, revision);
+    if (!next) {
+      throw new ConflictError(
+        'the athlete’s state changed while this request was running; repeat the request',
+      );
+    }
+    return next;
+  }
+
   return {
     async today(userId: string, athleteId: string, dateParam?: string): Promise<TodayResult> {
       const athlete = await access.assertAccess(userId, athleteId);
@@ -503,6 +519,7 @@ export function workoutService(
         };
       }
       let stored = saved;
+      let stateAt = assignment.stateRevision;
       // Judged and written only for the athlete's actual day. `?date=` is a window into another
       // day of the plan: replaying an old week must not open a deload proposal, and asking for a
       // date nine weeks ahead must not open a gate that is nine weeks away. The pass also re-runs
@@ -560,7 +577,11 @@ export function workoutService(
           stored = await closeDeloadIfDone(stored, read.checkInScores, date, exercises);
         }
         stored = { ...stored, checkedOn: date, checkedProfileAt: profileAt };
-        await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+        // The daily pass is a recomputation, not a decision: if somebody wrote first, their state
+        // stands and the next request runs the pass again.
+        stateAt =
+          (await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION, stateAt)) ??
+          stateAt;
         // A check that failed just now repeats the week it was judging, from today (document 08
         // §3). The block is the same either way — every phase boundary sits inside one block — so
         // only the week the plan resolves moves.
@@ -579,7 +600,13 @@ export function workoutService(
         });
         if (decided) {
           stored = decided;
-          await assignments.saveState(assignment.id, stored, ASSIGNMENT_STATE_VERSION);
+          stateAt =
+            (await assignments.saveState(
+              assignment.id,
+              stored,
+              ASSIGNMENT_STATE_VERSION,
+              stateAt,
+            )) ?? stateAt;
         }
       }
       // The check-in belongs to the session that is already running: intervals give way to Zone 2
@@ -663,10 +690,12 @@ export function workoutService(
         if (assignment) {
           const state = readState(assignment.state);
           if (state.fatigue) {
+            // Invalidation only: whoever wrote first has already moved the state on.
             await assignments.saveState(
               assignment.id,
               { ...state, fatigue: undefined, checkedOn: undefined },
               ASSIGNMENT_STATE_VERSION,
+              assignment.stateRevision,
             );
           }
         }
@@ -714,9 +743,17 @@ export function workoutService(
       const workout = await load(userId, workoutId);
       const assignment = await assignments.findById(workout.assignmentId);
       if (!assignment) throw new NotFoundError('assignment', workout.assignmentId);
+      // The id is the client's, when it sends one: a report that times out and is retried is the
+      // same report, on the same rung of the ladder, folded into the flag once (COM-55).
+      const reportId = body.reportId ?? randomUUID();
       // The ladder takes one step per set, so this report's step is decided by the ones before it.
-      const stepsTaken = await repo.painReportCount(workoutId, body.joint);
-      const inserted = await repo.insertPain({ athleteId: workout.athleteId, workoutId, ...body });
+      const stepsTaken = await repo.painReportCount(workoutId, body.joint, reportId);
+      const inserted = await repo.insertPain({
+        id: reportId,
+        athleteId: workout.athleteId,
+        workoutId,
+        ...body,
+      });
 
       const exercises = await content.exercises();
       const exercise = body.exerciseId ? exercises.get(body.exerciseId) : undefined;
@@ -746,6 +783,7 @@ export function workoutService(
         state = rememberWorkingLoad(state, body.exerciseId, currentKg);
       }
       const flag = applyPainReport(state.pain?.[body.joint], {
+        id: reportId,
         joint: body.joint,
         class: body.class as PainClass,
         severity: body.severity,
@@ -759,10 +797,10 @@ export function workoutService(
       if (flag) state = { ...state, pain: { ...state.pain, [body.joint]: flag } };
       if (changed) {
         // A gate decided this morning must not survive pain reported this afternoon.
-        await assignments.saveState(
+        await writeState(
           assignment.id,
           { ...state, checkedOn: undefined },
-          ASSIGNMENT_STATE_VERSION,
+          assignment.stateRevision,
         );
       }
       // Document 09 §9.6: the knee opens the five questions on **every** report, whatever the
@@ -773,6 +811,20 @@ export function workoutService(
         id: inserted.id,
         flag,
         ladder,
+        // Step 2 says "we swap the exercise"; this says which one, by asking the resolver what it
+        // would put there now that the flag stands (document 09 §7). Naming it is the difference
+        // between an instruction and a riddle.
+        substitute:
+          ladder.action === 'SUBSTITUTE' && body.exerciseId
+            ? await substituteOf({
+                workout,
+                assignment,
+                athlete: await access.assertAccess(userId, workout.athleteId),
+                state,
+                exerciseId: body.exerciseId,
+                content,
+              })
+            : null,
         redFlagQuestions: knee ? KNEE_RED_FLAG_QUESTIONS.map((q) => ({ ...q })) : undefined,
       };
     },
@@ -802,7 +854,7 @@ export function workoutService(
           : action === 'DEFER'
             ? { ...open, deferredTo: addDays(today, DELOAD_DEFER_DAYS) }
             : { ...open, status: 'DONE' };
-      await assignments.saveState(assignment.id, { ...state, deload }, ASSIGNMENT_STATE_VERSION);
+      await writeState(assignment.id, { ...state, deload }, assignment.stateRevision);
       return {
         deload: deload.status === 'DONE' ? null : deload,
         message:
@@ -881,7 +933,7 @@ export function workoutService(
         returning = started.capped;
         withoutCeiling = started.uncapped;
       }
-      await assignments.saveState(assignment.id, state, ASSIGNMENT_STATE_VERSION);
+      await writeState(assignment.id, state, assignment.stateRevision);
       return {
         flag: result.flag,
         returnPlan: result.returnPlan ?? null,
@@ -913,11 +965,11 @@ export function workoutService(
           raised: false,
           message: 'Nema crvenih zastavica. Nastavljamo po planu, uz oprez.',
         };
-      await assignments.saveState(
+      await writeState(
         assignment.id,
         // The day's gates were decided before this answer; they have to be decided again.
         { ...state, redFlags: { ...state.redFlags, [joint]: flag }, checkedOn: undefined },
-        ASSIGNMENT_STATE_VERSION,
+        assignment.stateRevision,
       );
       return {
         raised: true,
@@ -1101,10 +1153,10 @@ export function workoutService(
       }
 
       // The session that just ended moved the signals, so today's reading is stale (document 13 §2).
-      await assignments.saveState(
+      await writeState(
         assignment.id,
         { ...state, fatigue: undefined, checkedOn: undefined },
-        ASSIGNMENT_STATE_VERSION,
+        assignment.stateRevision,
       );
       const finished = await repo.finish(workoutId, at, note);
       return { workout: finished, decisions, alreadyFinished: false };
@@ -1181,6 +1233,8 @@ export interface PainResult {
   flag: PainFlag | undefined;
   /** What to do with the rest of today for this joint (document 09 §3). */
   ladder: PainLadderStep;
+  /** Step 2 of the ladder: the exercise that replaces the one that hurt (document 09 §7). */
+  substitute?: { exerciseId: string; nameSr: string } | null | undefined;
   /** Present for knee reports: the five questions that decide a red flag (document 09 §5). */
   redFlagQuestions?: { id: string; text: string }[] | undefined;
 }
@@ -1198,6 +1252,8 @@ export interface PainInput {
   exerciseId?: string | undefined;
   exerciseSetId?: string | undefined;
   note?: string | undefined;
+  /** The client's own id for this report; a retry with the same id changes nothing (COM-55). */
+  reportId?: string | undefined;
 }
 
 export interface ExerciseDecision extends Decision {
@@ -1376,6 +1432,54 @@ function groupSessions(rows: HistorySetRow[]): HistorySession[] {
       session.e1rm = estimate;
   }
   return [...byWorkout.values()];
+}
+
+/**
+ * What the plan puts in place of an exercise now that its joint carries a flag (document 09 §7).
+ * Asked of the resolver rather than computed again here: the substitute the athlete will see
+ * tomorrow and the one named today must be the same exercise.
+ */
+async function substituteOf(input: {
+  workout: WorkoutRow;
+  assignment: AssignmentRow;
+  athlete: AthleteRow;
+  state: AssignmentState;
+  exerciseId: string;
+  content: ContentCache;
+}): Promise<{ exerciseId: string; nameSr: string } | null> {
+  const [template, exercises, skills] = await Promise.all([
+    input.content.template(input.assignment.templateId, input.assignment.templateVersion),
+    input.content.exercises(),
+    input.content.skills(),
+  ]);
+  const { session } = resolveDetailed({
+    template,
+    blockId: input.workout.blockId,
+    weekIndex: input.workout.weekIndex,
+    sessionId: input.workout.sessionId,
+    date: input.workout.plannedOn,
+    athlete: {
+      parameterValues: input.assignment.parameterValues as ParameterValues,
+      exercises,
+      skills: skills as ReadonlyMap<string, SkillLadderSpec>,
+      state: {
+        loads: stateLoads(input.state),
+        durations: stateDurations(input.state),
+        skillLevels: stateSkillLevels(input.state),
+        returnCaps: stateReturnCaps(input.state),
+        ...(input.state.openGates ? { openGates: input.state.openGates } : {}),
+      },
+      live: liveSafety(input.athlete, input.state, exercises),
+    },
+  });
+  const slot = session.sections
+    .flatMap((section) => section.slots)
+    .find((s) => s.substitutedFor === input.exerciseId);
+  if (!slot) return null;
+  return {
+    exerciseId: slot.exerciseId,
+    nameSr: exercises.get(slot.exerciseId)?.nameSr ?? slot.exerciseId,
+  };
 }
 
 /**

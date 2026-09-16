@@ -352,6 +352,11 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
           severity: z.number().int().min(0).max(10),
           exerciseId: SnakeId.optional(),
           exerciseSetId: z.uuid().optional(),
+          /**
+           * Id koji klijent sam dodeljuje prijavi. Ponovljena prijava sa istim id-jem je ista
+           * prijava: ne pomera lestvicu i ne diže brojač oznake (COM-55).
+           */
+          reportId: z.uuid().optional(),
           note: z.string().max(500).optional(),
         }),
         response: {
@@ -360,6 +365,8 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
             flag: PainFlagResponse.optional(),
             /** Šta se radi sa ostatkom današnje sesije za taj zglob (dokument 09 §3). */
             ladder: PainLadderResponse,
+            /** Drugi korak lestvice: vežba koja menja onu koja je zabolela (dokument 09 §7). */
+            substitute: z.object({ exerciseId: SnakeId, nameSr: z.string() }).nullable().optional(),
             /** Knee reports come back with the five questions that decide a red flag (document 09 §5). */
             redFlagQuestions: z.array(z.object({ id: z.string(), text: z.string() })).optional(),
           }),
