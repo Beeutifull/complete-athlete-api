@@ -216,6 +216,109 @@ export async function workoutRoutes(app: FastifyInstance, service: WorkoutServic
     },
   );
 
+  typed.get(
+    '/workouts/:id',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'One session as it was trained: sets, aerobic block and the decisions it produced',
+        params: WorkoutParams,
+        response: {
+          200: z.object({
+            workout: WorkoutSummary.extend({
+              blockId: z.string(),
+              weekIndex: z.number().int(),
+              phase: z.string(),
+              checkIn: CheckIn.nullable(),
+            }),
+            sets: z.array(SetResponse),
+            cardio: z.array(
+              z.object({
+                minutes: z.number().int(),
+                rpe: z.number().nullable(),
+                /** Porast pulsa druge polovine u odnosu na prvu, u procentima (dokument 05 §3.6). */
+                driftPct: z.number().nullable(),
+              }),
+            ),
+            /** Šta je engine odlučio za svaku vežbu kad je sesija završena (dokument 06 §3). */
+            decisions: z.array(DecisionResponse),
+          }),
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) => {
+      const detail = await service.workout(request.user.id, request.params.id);
+      return {
+        ...detail,
+        workout: {
+          ...toWorkout(detail.workout),
+          blockId: detail.workout.blockId,
+          weekIndex: detail.workout.weekIndex,
+          phase: detail.workout.phase,
+          checkIn: detail.workout.checkIn,
+        },
+        sets: detail.sets.map(toSet),
+      };
+    },
+  );
+
+  typed.get(
+    '/athletes/:id/workouts',
+    {
+      schema: {
+        tags: ['workouts'],
+        summary: 'The athlete’s training log, newest first, with a summary per session',
+        params: WorkoutParams,
+        querystring: z.object({
+          from: z.iso.date().optional(),
+          to: z.iso.date().optional(),
+          limit: z.coerce.number().int().min(1).max(100).optional(),
+          /** Vrednost `nextCursor` iz prethodne strane; pozicija, ne broj strane. */
+          cursor: z.string().max(200).optional(),
+        }),
+        response: {
+          200: z.object({
+            items: z.array(
+              WorkoutSummary.extend({
+                blockId: z.string(),
+                weekIndex: z.number().int(),
+                phase: z.string(),
+                /** Serije koje je atleta zaista upisao, ne one koje je plan napravio. */
+                loggedSets: z.number().int(),
+                /** Kilogrami × ponavljanja preko upisanih serija; null kad nijedna nije nosila težinu. */
+                tonnageKg: z.number().nullable(),
+                cardioMinutes: z.number().int(),
+              }),
+            ),
+            nextCursor: z.string().nullable(),
+          }),
+          400: ErrorResponse,
+          401: ErrorResponse,
+          403: ErrorResponse,
+          404: ErrorResponse,
+        },
+      },
+    },
+    async (request) => {
+      const page = await service.sessions(request.user.id, request.params.id, request.query);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...toWorkout(row),
+          blockId: row.blockId,
+          weekIndex: row.weekIndex,
+          phase: row.phase,
+          loggedSets: row.loggedSets,
+          tonnageKg: row.tonnageKg,
+          cardioMinutes: row.cardioMinutes,
+        })),
+      };
+    },
+  );
+
   typed.post(
     '/workouts/:id/start',
     {

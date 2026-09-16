@@ -150,3 +150,24 @@ GET  /programs/:id?version=&full=       jedan šablon; sesije tek uz full=true
 | 4 | Lista planova nosi samo zaglavlje | Telo šablona je desetine kilobajta sesija. Birač plana prikazuje ime, trajanje, blokove i opremu; ostalo stiže na zahtev. |
 | 5 | Ništa ne komentariše pojedinačan dan | Dokument 14 §9: bez skora, bez boje, bez reči „mast", bez prevođenja centimetara u kilograme. Tekst opisuje dva trenda jedan pored drugog i staje. |
 | 6 | Ispod četiri merenja u prozoru nema ničega | Glavni broj je `null`, a ne približna vrednost. Prosek od dva jutra bi se čitao kao da nešto znači. |
+
+## Dnevnik treninga (COM-60)
+
+Istorija je do sada postojala samo po danu (`GET /workouts/today?date=`) i po vežbi. Ekran „moji
+treninzi" se od toga ne pravi, a sesiju koju je atleta završio nije mogao ponovo da otvori.
+
+| Ruta | Šta vraća |
+| -- | -- |
+| `GET /workouts/:id` | jedna sesija: serije, aerobni blok (sa driftom), check-in i **odluke** koje je `finish` doneo |
+| `GET /athletes/:id/workouts` | dnevnik, najnovija sesija prva, sa sažetkom po sesiji |
+
+Odluke ne stoje u tabeli nego u stanju dodele, pod id-jem treninga — `finish` ih tamo upisuje, pa
+ih detalj sesije odatle i čita.
+
+| Odluka | Zašto |
+| -- | -- |
+| Paginacija po **kursoru**, ne po offsetu | Istorija raste dok je klijent lista; offset bi preskakao ili ponavljao redove. Kursor je pozicija `(plannedOn, id)`, base64url, i klijentu je neproziran jer nije broj strane. |
+| Sažetak se računa nad **id-jevima jedne strane** | Dva agregata za tačno onoliko sesija koliko je strana duga. Lista koja bi za svaku sesiju povukla njene serije je N+1 koji je COM-51 već jednom platio. |
+| `tonnageKg` je `null`, ne nula, kad nijedna serija nije nosila težinu | Nula bi značila „dizao je nula kilograma", a ne „ovo nije bio trening sa tegovima". |
+| `loggedSets` broji **upisane** serije | Ne one koje je plan napravio: dnevnik pokazuje šta je odrađeno, ne šta je bilo planirano. |
+| Tuđi trening je 403 | Ista konvencija kao svuda u API-ju; skrivanje iza 404 bi tražilo da se promeni svaka ruta, ne samo ova. |
