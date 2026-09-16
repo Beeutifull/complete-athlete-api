@@ -74,6 +74,8 @@ export interface WorkoutRepo {
   abandonStale(assignmentId: string, before: string): Promise<number>;
   /** Drops one session that was planned but is no longer the plan for its day (document 13 §4). */
   abandonPlanned(workoutId: string): Promise<void>;
+  /** The athlete stops a started session; logged sets stay (COM-63). */
+  abandon(workoutId: string, at: Date): Promise<WorkoutRow>;
   insertCardio(row: {
     athleteId: string;
     workoutId: string;
@@ -295,6 +297,15 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
       if (!row) throw new Error('update workouts returned nothing');
       return row;
     },
+    async abandon(workoutId, at) {
+      const [row] = await db
+        .update(workouts)
+        .set({ status: 'ABANDONED', finishedAt: at, updatedAt: new Date() })
+        .where(eq(workouts.id, workoutId))
+        .returning(columns);
+      if (!row) throw new Error('update workouts returned nothing');
+      return row;
+    },
     async abandonPlanned(workoutId) {
       await db
         .update(workouts)
@@ -383,6 +394,7 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           .orderBy(workouts.plannedOn, exerciseSets.setIndex),
         db
           .select({
+            id: workouts.id,
             date: workouts.plannedOn,
             status: workouts.status,
             sessionId: workouts.sessionId,
@@ -405,7 +417,39 @@ export function drizzleWorkoutRepo(db: Db): WorkoutRepo {
           .innerJoin(workouts, eq(painReports.workoutId, workouts.id))
           .where(and(eq(painReports.athleteId, athleteId), gte(workouts.plannedOn, from))),
       ]);
-      return { sets, sessions, pain };
+      // Working sets actually logged per session, so an abandoned session with real work in it
+      // can be told from one the athlete never touched (COM-63). A second grouped query over the
+      // sessions in hand, like `sessions()` does — not a correlated subquery in the select.
+      const logged = sessions.length
+        ? await db
+            .select({ workoutId: exerciseSets.workoutId, n: count(exerciseSets.id) })
+            .from(exerciseSets)
+            .where(
+              and(
+                inArray(
+                  exerciseSets.workoutId,
+                  sessions.map((w) => w.id),
+                ),
+                eq(exerciseSets.completed, true),
+                inArray(exerciseSets.sectionType, [
+                  'MAIN_STRENGTH',
+                  'ACCESSORY',
+                  'CALISTHENICS',
+                  'SKILL',
+                ]),
+              ),
+            )
+            .groupBy(exerciseSets.workoutId)
+        : [];
+      const loggedBy = new Map(logged.map((r) => [r.workoutId, Number(r.n)]));
+      return {
+        sets,
+        sessions: sessions.map(({ id, ...rest }) => ({
+          ...rest,
+          loggedStrengthSets: loggedBy.get(id) ?? 0,
+        })),
+        pain,
+      };
     },
     async cardioBetween(athleteId, from, to) {
       const rows = await db
@@ -573,7 +617,14 @@ export interface FatigueRows {
     rpe: number | null;
     completed: boolean;
   }[];
-  sessions: { date: string; status: string; sessionId: string; checkIn: CheckIn | null }[];
+  sessions: {
+    date: string;
+    status: string;
+    sessionId: string;
+    checkIn: CheckIn | null;
+    /** Completed sets in the sections that count as strength work (COM-63). */
+    loggedStrengthSets: number;
+  }[];
   pain: { date: string; class: string; joint: string }[];
 }
 
