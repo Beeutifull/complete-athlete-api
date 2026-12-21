@@ -25,6 +25,6 @@
   "dependencies": {
     "@complete-athlete/domain": "workspace:*",
     "yaml": "^2.8.1",
-    "zod": "^4.6.2"
+    "zod": "^4.6.6"
   }
 }
